@@ -5,10 +5,14 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 
+
+"--------------------------------------------------------------------------------"
+"INDICADORES A IMPORTAR DEL ARCHIVO 'indicators.py'"
 from indicators import (
     calcular_medias_moviles, calcular_bollinger, calcular_estocastico,
     calcular_obv, calcular_macd, calcular_adx, calcular_rsi, calcular_parabolic_sar
 )
+"--------------------------------------------------------------------------------"
 
 def auditar_activo(ticker):
     try:
