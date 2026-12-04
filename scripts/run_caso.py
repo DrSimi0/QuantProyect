@@ -150,6 +150,20 @@ def _ruta_congelada(raiz: Path) -> Path:
     return raiz / "reports" / "caso_is" / "config_congelada.json"
 
 
+FAMILIA_RUN_CASO = frozenset([*ESTRATEGIAS, "run_caso"])   # incluye el marcador 'run_caso:abortado'
+
+
+def _ensayos_previos(raiz: Path, particion: str, familia) -> list[dict]:
+    """Ensayos de la partición cuya estrategia pertenece a 'familia' (p. ej. V5 o E1-E4).
+
+    Ignora los registros de tipo 'correction'. Así el uso único de una partición se aplica por familia:
+    un ensayo de otra estrategia en la misma partición no bloquea.
+    """
+    return [t for t in ledger.read_jsonl(_ruta_trials(raiz))
+            if t.get("partition") == particion and t.get("type") != "correction"
+            and t.get("strategy") in familia]
+
+
 def _hay_desbloqueo(particion: str, raiz: Path) -> bool:
     """True si el usuario ha creado .quantlab/UNLOCK_<PARTICION> (solo lo crea el usuario)."""
     return (raiz / ".quantlab" / f"UNLOCK_{particion.upper()}").is_file()
@@ -180,10 +194,10 @@ def _verificar_particion(particion: str, estrategias: list[str], raiz: Path) -> 
     if faltan:
         raise RechazoError(f"config_congelada.json no define {faltan}.")
 
-    previos = [t for t in ledger.read_jsonl(_ruta_trials(raiz)) if t.get("partition") == particion]
+    previos = _ensayos_previos(raiz, particion, FAMILIA_RUN_CASO)
     if previos:
-        raise RechazoError(f"{particion.upper()} ya tiene {len(previos)} ensayo(s) registrados (primero: "
-                           f"{previos[0].get('ts')}). Un solo uso por partición, aunque la config cambie.")
+        raise RechazoError(f"{particion.upper()} ya tiene {len(previos)} ensayo(s) de E1-E4 registrados (primero: "
+                           f"{previos[0].get('ts')}). Un solo uso por partición de la familia, aunque la config cambie.")
     return {e: {**config.DEFAULT_PARAMS[e], **congelada[e]} for e in estrategias}
 
 

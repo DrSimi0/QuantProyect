@@ -86,10 +86,10 @@ def _verificar_particion_v5(particion: str, raiz: Path) -> None:
     if not run_caso._hay_desbloqueo(particion, raiz):
         raise RechazoError(f"{particion.upper()} requiere el archivo de desbloqueo "
                            f"UNLOCK_{particion.upper()} (lo crea el usuario).")
-    previos = [t for t in ledger.read_jsonl(run_caso._ruta_trials(raiz)) if t.get("partition") == particion]
+    previos = run_caso._ensayos_previos(raiz, particion, {ESTRATEGIA})   # solo ensayos V5 (no E1-E4)
     if previos:
-        raise RechazoError(f"{particion.upper()} ya tiene {len(previos)} ensayo(s) registrados (primero: "
-                           f"{previos[0].get('ts')}). Un solo uso por partición.")
+        raise RechazoError(f"{particion.upper()} ya tiene {len(previos)} ensayo(s) de V5 registrados (primero: "
+                           f"{previos[0].get('ts')}). Un solo uso por partición de V5.")
 
 
 # ==========================================

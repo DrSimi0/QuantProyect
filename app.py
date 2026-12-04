@@ -50,7 +50,13 @@ except Exception as exc:  # p. ej. scipy ausente: el resto de la app sigue funci
 # Constantes de presentación
 # ==========================================
 HORIZONTES = {"6 meses": 183, "1 año": 365, "2 años": 730, "5 años": 1826}
-COLOR_ESTRATEGIA = {"E1": "#2962FF", "E2": "#FFA028", "E3": "#AB47BC", "E4": "#26C6DA", "E5": "#D4E157"}
+COLOR_ESTRATEGIA = {"E1": "#2962FF", "E2": "#FFA028", "E3": "#AB47BC", "E4": "#26C6DA"}
+RUTA_V5_HOY = RAIZ_REPO / "data" / "v5_hoy.json"   # recomendación cuantitativa (escáner --v5)
+ORIGEN_TENDENCIAS = "Tendencias"
+ORIGEN_RECOMENDACION = "Recomendación por análisis cuantitativo"
+AVISO_RECOMENDACION = "Sugerencia de qué analizar; no es una señal de compra."
+TEXTO_SCORE = ("Score = 0.35·Sharpe + 0.25·Rendimiento + 0.25·(1+MaxDD) + 0.15·(1/volatilidad), normalizado "
+               "min-max. Top-5 con pesos de Máx. Sharpe; revisión trimestral.")
 COLOR_BH = "#787B86"
 VEREDICTO_COLOR = {"ROBUSTA": ui.ALCISTA, "FRAGIL": ui.BAJISTA, "NO_CONCLUYENTE": ui.AMBAR}
 FAMILIA_IND = {
@@ -67,7 +73,6 @@ RANGOS = {
            "max_barras": (2, 40, 1, int)},
 }
 MONEDA_EJEMPLO = 10_000  # base para expresar el retorno en divisa del activo
-COLOR_V5 = "#2962FF"     # NAV de la cartera V5 (SPY usa COLOR_BH)
 INICIO_HISTORIA = "2005-01-01"  # una sola descarga por ticker, desde aquí hasta hoy
 TTL_CACHE = 3600         # segundos
 MAX_ENTRADAS = 32        # tope por caché de st.cache_data (memoria: Streamlit Cloud 1 GB)
@@ -188,17 +193,14 @@ def _cinta_datos() -> list[dict]:
 # Señales y backtests
 # ==========================================
 def _senal(nombre: str, df_ind: pd.DataFrame, ticker: str, params: dict) -> pd.Series:
-    """Señal de una estrategia. E5 necesita el ticker; el resto solo el df con indicadores."""
+    """Señal de una estrategia E1–E4 sobre el df con indicadores."""
     fn = strategies.STRATEGIES[nombre]["fn"]
-    if nombre == "E5":
-        senal = fn(df_ind, ticker=ticker, **params)
-    else:
-        senal = fn(df_ind, **params)
+    senal = fn(df_ind, **params)
     return pd.Series(senal, index=df_ind.index).astype(float)
 
 
 def _correr(df_ind, ticker, nombre, params, inicio, coste, long_only, rf) -> dict:
-    """Señal + backtest (con costes). Sin señal válida (E5 sin cartera) => no_elegible."""
+    """Señal + backtest (con costes). Señal todo NaN => no_elegible."""
     senal = _senal(nombre, df_ind, ticker, params)
     if senal.isna().all():
         return {"no_elegible": True, "senal": senal}
@@ -218,7 +220,7 @@ def _backtest(ticker: str, ventana: str, nombre: str, params: dict, coste: int, 
 
 
 def _correr_seguro(ventana: str, ticker: str, nombre: str, params: dict, cfg: dict) -> dict:
-    """Una estrategia que falla (p. ej. E5 sin cartera) no tumba a las demás: devuelve 'error'."""
+    """Una estrategia que falla no tumba a las demás: devuelve 'error'."""
     try:
         return _backtest(ticker, ventana, nombre, params, int(cfg["coste"]), bool(cfg["long_only"]),
                          float(cfg["rf"]))
@@ -517,22 +519,62 @@ def _tabla_indicadores(df_ind) -> None:
                "volumen (OBV). No hay señal individual de volatilidad: la volatilidad se evalúa en E3.")
 
 
-def _cartera_v5_hoy(ticker: str) -> None:
-    """Panel de la cartera V5 de hoy: lee data/v5_hoy.json. No recalcula la cartera (es pesada)."""
-    ruta = RAIZ_REPO / "data" / "v5_hoy.json"
-    if not ruta.is_file():
-        st.info("Cartera V5 de hoy pendiente: falta data/v5_hoy.json (lo genera el escáner).")
-        return
+def _numero_valido(valor) -> bool:
+    """True si es un número finito (no bool, no None, no texto)."""
+    return isinstance(valor, (int, float)) and not isinstance(valor, bool) and math.isfinite(valor)
+
+
+def _leer_recomendacion() -> tuple[dict | None, str | None]:
+    """Recomendación cuantitativa (Top-5 de data/v5_hoy.json). Devuelve (datos, motivo si no hay).
+
+    No recalcula nada (la cartera es pesada): solo lee el archivo que genera el escáner con --v5.
+    """
+    if not RUTA_V5_HOY.is_file():
+        return None, "falta data/v5_hoy.json (lo genera el escáner con --v5)"
     try:
-        hoy = json.loads(ruta.read_text(encoding="utf-8"))
-        top = pd.DataFrame(hoy.get("top", []))
-        dentro = ticker in set(top["ticker"].astype(str)) if "ticker" in top.columns else False
-        st.markdown(f"**Fecha:** {hoy.get('fecha', '—')} · **Régimen:** {hoy.get('regimen', '—')} · "
-                    f"**Activo {ticker}:** {'dentro del top-5' if dentro else 'fuera del top-5'}")
-        columnas = [c for c in ("ticker", "score", "peso") if c in top.columns]
-        st.dataframe(top[columnas].head(5) if columnas else top.head(5), hide_index=True)
+        hoy = json.loads(RUTA_V5_HOY.read_text(encoding="utf-8"))
     except Exception as exc:
-        st.warning(f"data/v5_hoy.json no legible: {type(exc).__name__}: {exc}")
+        return None, f"data/v5_hoy.json no legible ({type(exc).__name__})"
+    top = hoy.get("top") if isinstance(hoy, dict) else None
+    if not top:
+        return None, "data/v5_hoy.json está vacío (sin Top-5)"
+    if not isinstance(top, list):
+        return None, "data/v5_hoy.json con formato inesperado"
+    # peso y score (si existe la clave) deben ser números finitos; null o texto -> formato inesperado
+    if not all(isinstance(r, dict) and isinstance(r.get("ticker"), str) and _numero_valido(r.get("peso"))
+               and ("score" not in r or _numero_valido(r["score"])) for r in top):
+        return None, "data/v5_hoy.json con formato inesperado"
+    return hoy, None
+
+
+def _panel_recomendacion(ticker: str) -> None:
+    """Desglose de la recomendación cuantitativa: Top-5, pesos, régimen, fecha, cobertura y Score."""
+    hoy, motivo = _leer_recomendacion()
+    if hoy is None:
+        st.info(f"Recomendación por análisis cuantitativo pendiente: {motivo}.")
+        return
+    top = pd.DataFrame(hoy.get("top", []))
+    regimen, regimen_hoy = str(hoy.get("regimen", "—")), str(hoy.get("regimen_hoy", "—"))
+    fecha = str(hoy.get("fecha", "—"))[:10]
+    if "BAJISTA" in (regimen, regimen_hoy):
+        st.warning(f"Régimen BAJISTA (SPY por debajo de su SMA200; fin de mes: {regimen}, hoy: {regimen_hoy}). "
+                   "La cartera V5 estaría en efectivo: estos candidatos no se aplicarían.")
+    st.markdown(f"**Fecha:** {fecha} · **Régimen (fin de mes):** {regimen} · "
+                f"**SPY vs SMA200 hoy:** {regimen_hoy} · **Activo {html.escape(ticker)}:** "
+                f"{'dentro del Top-5' if ticker in set(top.get('ticker', pd.Series(dtype=str)).astype(str)) else 'fuera del Top-5'}")
+    cob = hoy.get("cobertura") or {}
+    if cob.get("cobertura") is not None:
+        st.caption(f"Cobertura de datos: {float(cob['cobertura']):.1%} "
+                   f"({cob.get('n_descargados', '—')} de {cob.get('n_miembros', '—')} miembros descargados).")
+    if not top.empty:
+        tabla = pd.DataFrame({
+            "Ticker": top["ticker"].astype(str),
+            "Score": top["score"].map(lambda x: f"{float(x):.3f}") if "score" in top else "—",
+            "Peso": top["peso"].map(lambda x: f"{float(x):.1%}") if "peso" in top else "—",
+        })
+        st.dataframe(tabla, hide_index=True)
+    st.caption(TEXTO_SCORE)
+    st.info(AVISO_RECOMENDACION)
 
 
 # ==========================================
@@ -636,42 +678,6 @@ def _render_oficial(particion: str, divisa_sel: str) -> None:
             st.plotly_chart(ui.layout_plotly(fig))
 
 
-def _render_v5_oficial() -> None:
-    """Cartera V5 oficial: data/oficial/v5_<p>/ (resumen.json y nav.csv), si existen."""
-    encontrados = 0
-    for p in ("is", "val", "oos"):
-        base = RAIZ_REPO / "data" / "oficial" / f"v5_{p}"
-        ruta = base / "resumen.json"
-        if not ruta.is_file():
-            continue
-        encontrados += 1
-        try:
-            res = json.loads(ruta.read_text(encoding="utf-8"))
-        except Exception as exc:
-            st.warning(f"V5 {p.upper()}: resumen.json no legible ({type(exc).__name__}: {exc}).")
-            continue
-        generado = f" · generado {res.get('generado')}" if res.get("generado") else ""
-        st.markdown(f"**Cartera V5 · {p.upper()}**{generado}")
-        m, mb = res.get("metricas") or {}, res.get("metricas_bh") or {}
-        st.dataframe(pd.DataFrame([_filas_metricas("Cartera V5", m, "USD"),
-                                   _filas_metricas("Buy & Hold", mb, "USD")]), hide_index=True)
-        ruta_nav = base / "nav.csv"
-        if ruta_nav.is_file():
-            try:
-                nav = pd.read_csv(ruta_nav, index_col=0, parse_dates=True)
-                fig = go.Figure()
-                for col in nav.select_dtypes("number").columns:
-                    es_spy = str(col).upper() == "SPY"   # V5 en azul, SPY en gris (leyenda)
-                    fig.add_trace(go.Scatter(x=nav.index, y=nav[col], name=str(col), mode="lines",
-                                             line=dict(color=COLOR_BH if es_spy else COLOR_V5, width=1.8)))
-                fig.update_layout(height=340, title=f"Cartera V5 {p.upper()} · NAV (base 1)", showlegend=True)
-                st.plotly_chart(ui.layout_plotly(fig))
-            except Exception as exc:
-                st.warning(f"V5 {p.upper()}: nav.csv no legible ({type(exc).__name__}: {exc}).")
-    if encontrados == 0:
-        st.info("Cartera V5 oficial no generada (data/oficial/v5_<partición>/).")
-
-
 def _render_metricas_tab(resultados, ticker, inicio, titulo) -> None:
     for n, r in resultados.items():
         if "error" in r:
@@ -688,9 +694,6 @@ def _render_metricas_tab(resultados, ticker, inicio, titulo) -> None:
 def _params_congelados(particion: str, fz: dict) -> None:
     """Parámetros congelados como widgets deshabilitados (no editables en VAL/OOS)."""
     for k in fz["estrategias"]:
-        if k == "E5":
-            st.caption("E5 · cartera V5: sin parámetros libres.")
-            continue
         with st.expander(f"Parámetros congelados {k}"):
             for nombre, (mn, mx, paso, tipo) in RANGOS[k].items():
                 st.slider(nombre, min_value=tipo(mn), max_value=tipo(mx), value=tipo(fz["params"][k][nombre]),
@@ -786,11 +789,8 @@ def _robustez_estrategia(n, r, is_ctx, cfg, sims, K, motivos_por) -> dict:
     p5_anual = boot["percentiles"]["sharpe"]["p5"] * math.sqrt(ppy)
     perm = robustness.permutacion(ind, senal, n=sims, seed=42, **kw)
 
-    if n == "E5":
-        wfe = None
-    else:
-        wfe = robustness.walk_forward(ind, strategies.STRATEGIES[n]["fn"], cfg["params"][n],
-                                      n_folds=5, **kw)["wfe"]
+    wfe = robustness.walk_forward(ind, strategies.STRATEGIES[n]["fn"], cfg["params"][n],
+                                  n_folds=5, **kw)["wfe"]
 
     psr = robustness.psr(ret_ev)
     # var_sr=None: la app no consulta el registro de ensayos. El DSR es aproximado y se marca con *.
@@ -859,8 +859,18 @@ barra_estado = st.empty()
 # ----- Sidebar -----
 with st.sidebar:
     st.markdown("### Configuración")
-    base = st.selectbox("Activo", config.TICKERS_BASE, index=0, key="ticker_base")
-    libre = st.text_input("Otro ticker (.MX o ETF)", value="", key="ticker_libre").strip().upper()
+    origen = st.radio("Origen del activo", [ORIGEN_TENDENCIAS, ORIGEN_RECOMENDACION], key="origen_activo")
+    rec, motivo_rec = _leer_recomendacion()
+    if origen == ORIGEN_RECOMENDACION and rec is not None:
+        pesos = {str(r["ticker"]): float(r["peso"]) for r in rec["top"]}
+        base = st.selectbox("Top-5 recomendado", list(pesos), key="ticker_rec",
+                            format_func=lambda t: f"{t} · peso {pesos[t]:.1%}")
+        st.caption(f"Régimen {rec.get('regimen', '—')} · fecha {str(rec.get('fecha', '—'))[:10]}. {AVISO_RECOMENDACION}")
+    else:
+        if origen == ORIGEN_RECOMENDACION:
+            st.warning(f"Recomendación no disponible: {motivo_rec}. Se usa Tendencias.")
+        base = st.selectbox("Activo", config.TICKERS_BASE, index=0, key="ticker_base")
+    libre = st.text_input("Otro ticker (emisoras .MX o ETFs)", value="", key="ticker_libre").strip().upper()
     ticker = libre or base
     horizonte = st.selectbox("Horizonte del gráfico", list(HORIZONTES), index=1, key="horizonte")
     estrategias = st.multiselect(
@@ -872,10 +882,6 @@ with st.sidebar:
     params = {}
     for k in estrategias:
         with st.expander(f"Parámetros {k}"):
-            if k == "E5":
-                st.caption("E5 = cartera V5 (portfolio_v5): sin parámetros libres en la app.")
-                params[k] = dict(config.DEFAULT_PARAMS["E5"])
-                continue
             params[k] = {}
             for nombre, (mn, mx, paso, tipo) in RANGOS[k].items():
                 params[k][nombre] = st.slider(
@@ -979,11 +985,11 @@ with tab_desg:
         _tabla_indicadores(df_ind)
     except Exception as exc:
         st.warning(f"Señales individuales no disponibles: {type(exc).__name__}: {exc}")
-    st.markdown("#### Cartera V5 de hoy")
+    st.markdown("#### Recomendación por análisis cuantitativo")
     try:
-        _cartera_v5_hoy(ticker)
+        _panel_recomendacion(ticker)
     except Exception as exc:
-        st.warning(f"Panel V5 no disponible: {type(exc).__name__}: {exc}")
+        st.warning(f"Recomendación no disponible: {type(exc).__name__}: {exc}")
 
 # ----- Pestaña 3 -----
 with tab_eval:
@@ -998,11 +1004,6 @@ with tab_eval:
                 _render_oficial(p, divisa_sel)
             except Exception as exc:
                 st.warning(f"Resultado oficial {p.upper()} no disponible: {type(exc).__name__}: {exc}")
-        st.markdown("#### Cartera V5")
-        try:
-            _render_v5_oficial()
-        except Exception as exc:
-            st.warning(f"Resultados V5 no disponibles: {type(exc).__name__}: {exc}")
 
     with sub_explo:
         st.warning("Exploración educativa: si miras VAL/OOS y vuelves a ajustar en IS, esos datos dejan de ser "

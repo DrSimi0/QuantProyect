@@ -172,22 +172,22 @@ def test_descarga_vacia_no_se_cachea():
 
 
 def test_estrategia_que_falla_no_tumba_a_las_demas():
-    """E5 lanza excepción: aparece su aviso y E1 (y el resto) siguen mostrándose."""
+    """E4 lanza excepción: aparece su aviso y E1 (y el resto) siguen mostrándose."""
     if not _streamlit_disponible():
         print("SKIP test_estrategia_que_falla: streamlit no instalado en este Python")
         return
 
     def boom(*args, **kwargs):
-        raise RuntimeError("cartera V5 sin holdings (prueba)")
+        raise RuntimeError("fallo de prueba")
 
-    with mock.patch.dict(strategies.STRATEGIES["E5"], {"fn": boom}):
+    with mock.patch.dict(strategies.STRATEGIES["E4"], {"fn": boom}):
         with _app() as (at, _):
             at.run()
-            [m for m in at.multiselect if m.key == "estrategias"][0].set_value(["E1", "E5"])
+            [m for m in at.multiselect if m.key == "estrategias"][0].set_value(["E1", "E4"])
             at.run()
             _sin_excepciones(at)
             avisos = [w.value for w in at.warning]
-            assert any("E5 no calculada" in a for a in avisos), avisos
+            assert any("E4 no calculada" in a for a in avisos), avisos
             kpis = [m.value for m in at.markdown]
             assert any("**E1** ·" in k for k in kpis), "E1 debe seguir mostrándose"
 
@@ -216,6 +216,87 @@ def test_robustez_no_se_calcula_sin_boton():
             _fijar(at, "sims_rob", 150)  # otra firma: no recalcula, pide volver a pulsar
             assert fake.bootstrap_bloques.call_count == llamadas
             assert any("Robustez no calculada" in i.value for i in at.info)
+
+
+def test_origen_recomendacion_ofrece_top5_y_panel():
+    """Con data/v5_hoy.json: el origen «Recomendación» ofrece su Top-5 y el panel lo muestra con su aviso."""
+    if not _streamlit_disponible():
+        print("SKIP test_origen_recomendacion: streamlit no instalado en este Python")
+        return
+    import json
+    hoy = json.loads((RAIZ / "data" / "v5_hoy.json").read_text(encoding="utf-8"))
+    top = [r["ticker"] for r in hoy["top"]]
+    with _app() as (at, _):
+        at.run()
+        assert [s.key for s in at.selectbox if s.key == "ticker_base"], "Tendencias por defecto"
+        [r for r in at.radio if r.key == "origen_activo"][0].set_value(
+            "Recomendación por análisis cuantitativo")
+        at.run()
+        _sin_excepciones(at)
+        rec = [s for s in at.selectbox if s.key == "ticker_rec"][0]
+        assert [o.split(" · ")[0] for o in rec.options] == top, (rec.options, top)  # etiqueta «TICKER · peso x%»
+        textos = [m.value for m in at.markdown] + [i.value for i in at.info] + [c.value for c in at.caption]
+        assert any("Recomendación por análisis cuantitativo" in t for t in textos)
+        assert any("no es una señal de compra" in t for t in textos + [i.value for i in at.info])
+
+
+def test_origen_recomendacion_sin_archivo_avisa_sin_fallar():
+    """Sin data/v5_hoy.json: aviso en el grupo y la app sigue (usa Tendencias)."""
+    if not _streamlit_disponible():
+        print("SKIP test_origen_sin_archivo: streamlit no instalado en este Python")
+        return
+    from pathlib import Path as _Path
+    original = _Path.is_file
+
+    def sin_v5(self):
+        if self.name == "v5_hoy.json":
+            return False
+        return original(self)
+
+    with mock.patch.object(_Path, "is_file", sin_v5):
+        with _app() as (at, _):
+            at.run()
+            [r for r in at.radio if r.key == "origen_activo"][0].set_value(
+                "Recomendación por análisis cuantitativo")
+            at.run()
+            _sin_excepciones(at)
+            assert any("Recomendación no disponible" in w.value for w in at.warning), [w.value for w in at.warning]
+            assert [s.key for s in at.selectbox if s.key == "ticker_base"]
+
+
+def test_v5_hoy_con_peso_null_cae_a_tendencias_sin_fallar():
+    """data/v5_hoy.json con peso null: formato inesperado; la barra lateral cae a Tendencias con aviso."""
+    if not _streamlit_disponible():
+        print("SKIP test_v5_hoy_peso_null: streamlit no instalado en este Python")
+        return
+    import json
+    import tempfile
+    from pathlib import Path as _Path
+    hoy = {"fecha": "2026-12-04", "regimen": "ALCISTA", "regimen_hoy": "ALCISTA",
+           "top": [{"ticker": "AAPL", "peso": None, "score": 1.2}, {"ticker": "MSFT", "peso": 0.2, "score": 1.1}]}
+    with tempfile.TemporaryDirectory() as tmp:  # equivalente a tmp_path, sin fixture (el módulo también corre como script)
+        ruta = _Path(tmp) / "v5_hoy.json"
+        ruta.write_text(json.dumps(hoy), encoding="utf-8")
+        original_is_file, original_read_text = _Path.is_file, _Path.read_text
+
+        def is_file(self):
+            return original_is_file(ruta) if self.name == "v5_hoy.json" else original_is_file(self)
+
+        def read_text(self, *args, **kwargs):
+            if self.name == "v5_hoy.json":
+                return original_read_text(ruta, *args, **kwargs)
+            return original_read_text(self, *args, **kwargs)
+
+        with mock.patch.object(_Path, "is_file", is_file), mock.patch.object(_Path, "read_text", read_text):
+            with _app() as (at, _):
+                at.run()
+                [r for r in at.radio if r.key == "origen_activo"][0].set_value(
+                    "Recomendación por análisis cuantitativo")
+                at.run()
+                _sin_excepciones(at)
+                assert [s.key for s in at.selectbox if s.key == "ticker_base"], "debe caer a Tendencias"
+                avisos = [w.value for w in at.warning]
+                assert any("Recomendación no disponible" in w and "formato inesperado" in w for w in avisos), avisos
 
 
 def test_app_no_registra_ensayos():

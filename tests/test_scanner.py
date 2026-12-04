@@ -1,4 +1,4 @@
-"""Tests del escáner sin red: descargas y E5 sustituidos por datos sintéticos.
+"""Tests del escáner sin red: descargas sustituidas por datos sintéticos (V5 no es estrategia: sin E5).
 
 La hora actual se simula con `scanner.ahora_utc` (monkeypatch). HOY es jueves 2026-12-03; el
 sintético termina en HOY, así que su última barra es la del día HOY.
@@ -35,29 +35,24 @@ def _df_sintetico(seed: int, n: int = 1000) -> pd.DataFrame:
 
 @pytest.fixture
 def descargas_falsas(monkeypatch):
-    """Sustituye la descarga por datos sintéticos; 'MALO' falla a propósito; E5 fija por ticker."""
+    """Sustituye la descarga por datos sintéticos; 'MALO' falla a propósito."""
     def falsa_descarga(ticker, hoy):
         if ticker.startswith("MALO"):
             raise ConnectionError("sin red simulada")
         return _df_sintetico(seed=sum(map(ord, ticker)))
 
-    def falsa_e5(df, ticker):
-        # AAA elegible (en cartera), BBB no elegible (NaN), resto no elegible
-        valor = 1.0 if ticker == "AAA" else np.nan
-        return pd.Series(valor, index=df.index, dtype=float)
-
     monkeypatch.setattr(scanner, "descargar_historia", falsa_descarga)
-    monkeypatch.setattr(scanner, "senal_e5_actual", falsa_e5)
     monkeypatch.setattr(scanner, "ahora_utc", lambda: AHORA)
 
 
 @pytest.fixture
 def rutas_tmp(monkeypatch, tmp_path):
-    """Redirige JSON/CSV a tmp_path y fija el universo de prueba."""
+    """Redirige JSON/CSV/v5_hoy a tmp_path (v5_hoy no existe salvo que el test lo cree)."""
     ruta_json = tmp_path / "latest_market_scan.json"
     ruta_csv = tmp_path / "signals_log.csv"
     monkeypatch.setattr(scanner, "RUTA_JSON", ruta_json)
     monkeypatch.setattr(scanner, "RUTA_CSV", ruta_csv)
+    monkeypatch.setattr(scanner, "RUTA_V5_HOY", tmp_path / "v5_hoy.json")
     monkeypatch.setattr(config, "TICKERS_BASE", ["AAA", "BBB", "MALO.MX"])
     return ruta_json, ruta_csv
 
@@ -106,7 +101,7 @@ def test_escaneo_tras_cierre_usa_la_barra_de_hoy(descargas_falsas):
 
 def test_csv_solo_recibe_barras_cerradas(rutas_tmp):
     _, ruta_csv = rutas_tmp
-    base = {"Divisa": "USD", **{k: 0 for k in ["E1", "E2", "E3", "E4"]}, "E5": "NO ELEGIBLE",
+    base = {"Divisa": "USD", **{k: 0 for k in ["E1", "E2", "E3", "E4"]},
             "Mandato_Global_Sugerido": "NEUTRAL", "Squeeze": False, "RSI_14": 50.0, "ADX": 20.0,
             "Fase": "rango", "Cierre": 1.0}
     filas = [
@@ -135,8 +130,7 @@ def test_json_contiene_claves_y_valores_validos(descargas_falsas):
         for clave in ["E1", "E2", "E3", "E4"]:
             assert fila[clave] in (-1, 0, 1)
     por_ticker = {f["Activo"]: f for f in filas}
-    assert por_ticker["AAA"]["E5"] == 1
-    assert por_ticker["BBB"]["E5"] == scanner.NO_ELEGIBLE
+    assert "E5" not in scanner.COLUMNAS and all("E5" not in f for f in filas)
     assert por_ticker["BBB"]["Fecha"] == HOY.strftime("%Y-%m-%d")
 
 
@@ -156,12 +150,14 @@ def test_main_genera_json_y_csv_y_ticker_fallido_no_aborta(descargas_falsas, rut
     assert scanner.main([]) == 0  # repetir el día no duplica
 
     registros = json.loads(ruta_json.read_text(encoding="utf-8"))
-    por_ticker = {r["Activo"]: r for r in registros}
+    assert set(registros) == {"escaneo", "recomendacion_cuant"}
+    assert registros["recomendacion_cuant"] is None   # sin v5_hoy.json
+    por_ticker = {r["Activo"]: r for r in registros["escaneo"]}
     assert set(por_ticker) == {"AAA", "BBB", "MALO.MX"}
     assert "error" in por_ticker["MALO.MX"]
     assert "E1" not in por_ticker["MALO.MX"]
     assert por_ticker["AAA"]["Divisa"] == "USD"
-    assert por_ticker["BBB"]["E5"] == scanner.NO_ELEGIBLE
+    assert "E5" not in por_ticker["BBB"]
 
     lineas = ruta_csv.read_text(encoding="utf-8").strip().splitlines()
     assert len(lineas) == 1 + 2  # cabecera + AAA y BBB, sin el ticker fallido ni duplicados
@@ -171,9 +167,30 @@ def test_main_intradia_no_escribe_barra_de_hoy(monkeypatch, descargas_falsas, ru
     ruta_json, ruta_csv = rutas_tmp
     monkeypatch.setattr(scanner, "ahora_utc", lambda: ANTES_CIERRE)
     assert scanner.main([]) == 0
-    registros = json.loads(ruta_json.read_text(encoding="utf-8"))
+    registros = json.loads(ruta_json.read_text(encoding="utf-8"))["escaneo"]
     assert {r["Fecha"] for r in registros if "error" not in r} == {"2026-12-02"}
     assert "2026-12-03" not in ruta_csv.read_text(encoding="utf-8")
+
+
+def test_recomendacion_cuant_desde_v5_hoy(monkeypatch, descargas_falsas, rutas_tmp, tmp_path):
+    ruta_json, _ = rutas_tmp
+    hoy = {"fecha": "2026-12-03 00:00:00", "regimen": "BAJISTA", "regimen_hoy": "ALCISTA",
+           "top": [{"ticker": "TRV", "score": 0.77, "peso": 0.6}, {"ticker": "LLY", "score": 0.75, "peso": 0.4}],
+           "cobertura": {"cobertura": 0.99}}
+    (tmp_path / "v5_hoy.json").write_text(json.dumps(hoy), encoding="utf-8")
+    assert scanner.main([]) == 0
+    rec = json.loads(ruta_json.read_text(encoding="utf-8"))["recomendacion_cuant"]
+    assert rec == {"fecha": "2026-12-03 00:00:00", "regimen": "BAJISTA", "regimen_hoy": "ALCISTA",
+                   "tickers": ["TRV", "LLY"], "pesos": {"TRV": 0.6, "LLY": 0.4}}
+
+
+def test_recomendacion_cuant_vacia_o_rota_es_none(tmp_path):
+    ruta = tmp_path / "v5_hoy.json"
+    assert scanner.recomendacion_cuant(ruta) is None            # falta
+    ruta.write_text('{"fecha": "x", "top": []}', encoding="utf-8")
+    assert scanner.recomendacion_cuant(ruta) is None            # vacía
+    ruta.write_text("no es json", encoding="utf-8")
+    assert scanner.recomendacion_cuant(ruta) is None            # rota
 
 
 def test_main_v5_recalcula_antes_del_escaneo(monkeypatch, descargas_falsas, rutas_tmp):
@@ -196,7 +213,7 @@ def test_todos_fallidos_no_sobrescribe_json(monkeypatch, rutas_tmp):
     ruta_json.write_text("[]", encoding="utf-8")
     monkeypatch.setattr(scanner, "descargar_historia", lambda t, h: (_ for _ in ()).throw(OSError("off")))
     assert scanner.main([]) == 1
-    assert ruta_json.read_text(encoding="utf-8") == "[]"
+    assert ruta_json.read_text(encoding="utf-8") == "[]"  # no se sobrescribe
 
 
 def test_csv_con_otra_cabecera_no_se_modifica(descargas_falsas, tmp_path):

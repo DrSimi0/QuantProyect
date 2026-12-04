@@ -1,5 +1,3 @@
-import importlib.util
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -11,7 +9,7 @@ from src.strategies import (
     _maquina,
     estados_e1, estados_e2, estados_e3, estados_e4,
     mandato_global,
-    senal_e1, senal_e2, senal_e3, senal_e4, senal_e5,
+    senal_e1, senal_e2, senal_e3, senal_e4,
     senales_individuales,
     squeeze_activo,
 )
@@ -196,13 +194,19 @@ def test_parametro_desconocido_falla(df):
         senal_e2(df, adx_maximo=25)
 
 
-# ---------- Registro y E5 ----------
-def test_registro_tiene_E1_a_E5_con_campos():
-    assert set(STRATEGIES) == {"E1", "E2", "E3", "E4", "E5"}
+# ---------- Registro (V5 no es estrategia) ----------
+def test_registro_tiene_E1_a_E4_con_campos():
+    assert set(STRATEGIES) == {"E1", "E2", "E3", "E4"}
     for clave, ficha in STRATEGIES.items():
         for campo in ["nombre", "descripcion", "familias", "indicadores", "params", "fn"]:
             assert campo in ficha, f"{clave} sin campo {campo}"
         assert callable(ficha["fn"])
+
+
+def test_mandato_global_solo_con_e1_a_e4():
+    # n nunca supera 4: el umbral es ceil(n/2) con las cuatro estrategias
+    assert set(STRATEGIES) <= {"E1", "E2", "E3", "E4"}
+    assert mandato_global({k: 1 for k in STRATEGIES}, False) == "COMPRA / MANTENER LARGO"
 
 
 def test_senales_individuales_ocho_columnas(df):
@@ -211,14 +215,6 @@ def test_senales_individuales_ocho_columnas(df):
                                  "IND_MACD", "IND_ADX", "IND_RSI", "IND_SAR"]
     assert ind.index.equals(df.index)
     assert set(np.unique(ind.values)) <= {-1.0, 0.0, 1.0}
-
-
-def test_e5_sin_modulo_devuelve_nan(df):
-    if importlib.util.find_spec("src.portfolio_v5") is None:
-        s = senal_e5(df, "SPY")
-        assert s.isna().all() and s.index.equals(df.index)
-    else:
-        pytest.skip("src/portfolio_v5.py existe: la comprobación NaN no aplica")
 
 
 # ---------- Historia mínima (MIN_BARS) ----------

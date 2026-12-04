@@ -1,6 +1,6 @@
 # Terminal Quant
 
-Terminal cuantitativa para analizar señales técnicas sobre acciones de EE. UU., acciones mexicanas y Bitcoin. Combina un **escáner diario** (señales E1–E5 y mandato global), un **laboratorio de backtesting** con particiones IS/VAL/OOS y pruebas de robustez, y una **cartera V5** de tipo sistemático sobre el S&P 500.
+Terminal cuantitativa para analizar señales técnicas sobre acciones de EE. UU., acciones mexicanas y Bitcoin. Combina un **escáner diario** (señales E1–E4 y mandato global), un **laboratorio de backtesting** con particiones IS/VAL/OOS y pruebas de robustez, y una **recomendación por análisis cuantitativo** (Top-5 de la cartera V5 sobre el S&P 500). V5 **no es una estrategia**: es una sugerencia de acciones para analizar con E1–E4, no una señal de compra.
 
 > Aviso: el proyecto es educativo y de investigación. Nada de lo aquí mostrado es asesoramiento de inversión. Los resultados históricos no garantizan resultados futuros.
 
@@ -34,7 +34,7 @@ Las versiones de `requirements.txt` están fijadas (`==`) para reproducir el ent
 # Aplicación interactiva
 streamlit run app.py
 
-# Escáner diario (E1–E5 y mandato) -> data/latest_market_scan.json y data/signals_log.csv
+# Escáner diario (E1–E4 y mandato) -> data/latest_market_scan.json y data/signals_log.csv
 python src/scanner.py
 
 # Además, recalcula la cartera V5 -> data/v5_holdings.csv y data/v5_hoy.json
@@ -55,7 +55,7 @@ trading_quant_system/
 │   ├── config.py             Tickers, particiones, costes, warm-up, umbrales y parámetros por defecto
 │   ├── data.py               Descarga (yfinance) y recorte por partición
 │   ├── indicators.py         Indicadores técnicos causales (medias, Bollinger, MACD, ADX, RSI, SAR, OBV…)
-│   ├── strategies.py         Estrategias E1–E5, señales individuales IND_* y mandato global
+│   ├── strategies.py         Estrategias E1–E4, señales individuales IND_* y mandato global
 │   ├── backtester.py         Motor de backtest (posición, costes, métricas)
 │   ├── robustness.py         Bootstrap, permutación, walk-forward, sensibilidad, PSR/DSR y veredicto
 │   ├── portfolio_v5.py       Cartera V5 sobre el S&P 500 (construcción, régimen y holdings)
@@ -89,7 +89,7 @@ Responsabilidades clave:
 
 ## Flujo de datos dual
 
-1. **Escáner programado (GitHub Actions)**: lunes a viernes a las 22:00 UTC descarga la historia, calcula E1–E5 y escribe `data/*.json` y `data/*.csv`. Los lunes (o manualmente con `v5=true`) recalcula también la cartera V5. El workflow hace commit y push de esos archivos con `[skip ci]`. Son el histórico de señales del laboratorio; la app actual no los consume.
+1. **Escáner programado (GitHub Actions)**: lunes a viernes a las 22:00 UTC descarga la historia, calcula E1–E4 y escribe `data/*.json` y `data/*.csv`. Los lunes (o manualmente con `v5=true`) recalcula también la cartera V5, que se publica como recomendación en `latest_market_scan.json` (clave `recomendacion_cuant`). El workflow hace commit y push de esos archivos con `[skip ci]`. Son el histórico de señales del laboratorio; la app no lee ese histórico, solo `data/v5_hoy.json` para la Recomendación por análisis cuantitativo.
 2. **Descarga interactiva (app)**: el visitante elige ticker y partición. La app descarga con yfinance y cachea con `st.cache_data` (1 hora). Es el modo exploración.
 
 Los resultados oficiales (`data/oficial/`) son otra cosa: se generan con un script reproducible y no se recalculan al abrir la app.
@@ -98,9 +98,9 @@ Los resultados oficiales (`data/oficial/`) son otra cosa: se generan con un scri
 
 - **Warm-up**: `WARMUP_BARS = 750` barras previas a la partición. La EMA-200 con `adjust=False` necesita más de 461 barras para que la semilla pese menos del 1 %. El escáner descarga WARMUP_BARS + 1 año.
 - **MIN_BARS = 250**: E1–E4 y los IND_* valen 0 en las primeras 250 barras del df recibido. Por eso los llamadores deben pasar historia con warm-up.
-- **Gestión de NaN**: en el backtest, una posición NaN cuenta como 0 (cartera fuera). En el escáner, un E5 sin valor se marca como `NO ELEGIBLE` (el ticker no está en la cartera V5 o el archivo de holdings no existe). Un E1–E4 sin valor en la última barra es un error de datos para ese ticker y se registra como `error`.
+- **Gestión de NaN**: en el backtest, una posición NaN cuenta como 0 (cartera fuera). Un E1–E4 sin valor en la última barra es un error de datos para ese ticker y se registra como `error`.
 
-## Estrategias E1–E5
+## Estrategias E1–E4
 
 | Estrategia | Familia | Indicadores | Lógica resumida |
 |---|---|---|---|
@@ -108,11 +108,12 @@ Los resultados oficiales (`data/oficial/`) son otra cosa: se generan con un scri
 | E2 | Reversión a la media en rango | Bandas de Bollinger (MB/UB/LB_20), RSI_14, ADX | Largo: Close < LB_20, RSI < 30 y ADX < 25. Salida: Close ≥ MB_20 o RSI > 50. Time-stop de 10 barras. |
 | E3 | Ruptura tras squeeze | Bandwidth, BW_MIN125, UB_20, OBV, OBV_EMA20, SAR_Trend, SMA_20 | Squeeze reciente, ruptura sobre UB_20 con OBV confirmando y SAR alcista. Salida: Close < SMA_20 o SAR bajista. |
 | E4 | Oscilador en contexto | %K, %D, SMA_200, SAR_Trend | Largo: Close > SMA_200 y cruce alcista de %K/%D en zona de sobreventa (< 20). Salida: Close < SMA_200 o giro del SAR. Time-stop de 20 barras. |
-| E5 | Cartera cross-sectional (V5) | Precios y volumen del universo S&P 500, SMA_200 de SPY, ^IRX | 1 si el ticker está en el Top 5 de la cartera V5 y el régimen es alcista. Ver sección V5. |
+
+V5 no aparece como estrategia: su Top-5 se muestra como **recomendación por análisis cuantitativo** (`data/v5_hoy.json`), para analizar con E1–E4. Ver sección V5.
 
 Los parámetros por defecto están en `src/config.py` (`DEFAULT_PARAMS`), sin optimizar.
 
-**Familias de indicadores**: tendencia (E1), osciladores y reversión (E2, E4), volatilidad y volumen (E3) y cartera relativa (E5).
+**Familias de indicadores**: tendencia (E1), osciladores y reversión (E2, E4) y volatilidad y volumen (E3).
 
 ### Mandato Global
 
@@ -124,7 +125,7 @@ Los parámetros por defecto están en `src/config.py` (`DEFAULT_PARAMS`), sin op
    - S ≤ −umbral → **`LIQUIDAR A CASH`**
    - En otro caso → **`NEUTRAL`**
 
-Una señal E5 `NO ELEGIBLE` no entra en S ni en n. Con E5 no elegible, n = 4 y el umbral es 2.
+El mandato se calcula solo con E1–E4 (n entre 2 y 4 según las estrategias elegidas).
 
 ## Metodología: IS / VAL / OOS y robustez
 

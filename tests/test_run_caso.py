@@ -293,6 +293,42 @@ def test_val_segunda_corrida_rechazada_aunque_config_cambie(tmp_path, raiz, monk
     assert _n_trials(raiz) == n1
 
 
+def _registrar_raw(raiz, registro):
+    with (raiz / ".quantlab" / "trials.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(registro) + "\n")
+
+
+def test_run_caso_bloqueada_por_ensayo_e1_e4_previo_de_la_particion(raiz, monkeypatch):
+    _desbloqueo(monkeypatch)
+    _congelar(raiz, estrategias=("E1", "E2"))
+    ledger.log_trial(strategy="E1", params={}, metrics={}, partition="val", root=raiz, approved_by_user=True)
+    with pytest.raises(run_caso.RechazoError, match="E1-E4"):
+        run_caso._verificar_particion("val", ["E1", "E2"], raiz)
+
+
+def test_run_caso_bloqueada_por_marcador_abortado_de_la_familia(raiz, monkeypatch):
+    _desbloqueo(monkeypatch)
+    _congelar(raiz)
+    ledger.log_trial(strategy="run_caso", params={}, metrics={}, partition="val", root=raiz,
+                     approved_by_user=True)
+    with pytest.raises(run_caso.RechazoError):
+        run_caso._verificar_particion("val", ["E1"], raiz)
+
+
+def test_run_caso_no_bloqueada_por_ensayo_v5_de_la_misma_particion(raiz, monkeypatch):
+    _desbloqueo(monkeypatch)
+    _congelar(raiz)
+    ledger.log_trial(strategy="V5", params={}, metrics={}, partition="val", root=raiz, approved_by_user=True)
+    assert run_caso._verificar_particion("val", ["E1"], raiz) is not None
+
+
+def test_run_caso_ignora_registros_correction(raiz, monkeypatch):
+    _desbloqueo(monkeypatch)
+    _congelar(raiz)
+    _registrar_raw(raiz, {"type": "correction", "strategy": "E1", "partition": "val"})
+    assert run_caso._verificar_particion("val", ["E1"], raiz) is not None
+
+
 # ==========================================
 # Punto 4: documentación de K y pesos
 # ==========================================

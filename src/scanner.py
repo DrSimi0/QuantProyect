@@ -1,11 +1,15 @@
-"""Escáner diario de señales y cartera V5 (ejecutado por GitHub Actions o a mano).
+"""Escáner diario de señales (E1–E4) y recomendación cuantitativa V5 (ejecutado por GitHub Actions o a mano).
+
+V5 no es una estrategia: con --v5 recalcula la cartera V5, que se publica como recomendación de
+acciones para analizar (no es una señal de compra).
 
 Uso:
     python src/scanner.py          # escaneo diario de TICKERS_BASE
     python src/scanner.py --v5     # recalcula la cartera V5 y después el escaneo diario
 
 Salidas (en data/):
-    latest_market_scan.json  lista de objetos por ticker (o {"Activo", "error"} si falla)
+    latest_market_scan.json  {"escaneo": [objetos por ticker o {"Activo", "error"}],
+                              "recomendacion_cuant": {tickers, pesos, fecha, regimen} o null}
     signals_log.csv           append de las filas válidas, sin duplicar Activo+Fecha
     v5_holdings.csv, v5_hoy.json  solo con --v5
 
@@ -35,7 +39,7 @@ RUTA_CSV = DATA_DIR / "signals_log.csv"
 RUTA_V5_HOLDINGS = DATA_DIR / "v5_holdings.csv"
 RUTA_V5_HOY = DATA_DIR / "v5_hoy.json"
 
-COLUMNAS = ["Activo", "Fecha", "Cierre", "Divisa", "E1", "E2", "E3", "E4", "E5",
+COLUMNAS = ["Activo", "Fecha", "Cierre", "Divisa", "E1", "E2", "E3", "E4",
             "Mandato_Global_Sugerido", "Squeeze", "RSI_14", "ADX", "Fase"]
 NO_ELEGIBLE = "NO ELEGIBLE"
 ANIOS_EVALUACION_V5 = 2
@@ -81,11 +85,6 @@ def descargar_historia(ticker: str, hoy: pd.Timestamp) -> pd.DataFrame:
     return data.descargar(ticker, start=inicio)
 
 
-def senal_e5_actual(df: pd.DataFrame, ticker: str) -> pd.Series:
-    """E5 vía portfolio_v5.posicion_activo (NaN si el ticker no es elegible)."""
-    return portfolio_v5.posicion_activo(df, ticker)
-
-
 def _entero(valor):
     """Entero de una señal en {-1, 0, 1}, o None si es NaN."""
     return None if pd.isna(valor) else int(valor)
@@ -116,11 +115,7 @@ def fila_ticker(ticker: str, df: pd.DataFrame) -> dict:
         if valor is None:
             raise ValueError(f"{nombre} sin valor en la última barra")
 
-    e5 = _entero(senal_e5_actual(d, ticker).iloc[-1])
-    senales["E5"] = NO_ELEGIBLE if e5 is None else e5
-
     squeeze = bool(strategies.squeeze_activo(d))
-    validas = {k: v for k, v in senales.items() if v != NO_ELEGIBLE}
     adx = _finito(d["ADX"].iloc[-1], 2)
 
     fila = {
@@ -129,7 +124,7 @@ def fila_ticker(ticker: str, df: pd.DataFrame) -> dict:
         "Cierre": _finito(d["Close"].iloc[-1], 2),
         "Divisa": config.divisa(ticker),
         **senales,
-        "Mandato_Global_Sugerido": strategies.mandato_global(validas, squeeze),
+        "Mandato_Global_Sugerido": strategies.mandato_global(senales, squeeze),
         "Squeeze": squeeze,
         "RSI_14": _finito(d["RSI_14"].iloc[-1], 2),
         "ADX": adx,
@@ -158,11 +153,35 @@ def escanear(tickers: list[str], ahora: pd.Timestamp) -> list[dict]:
     return [analizar_ticker(t, ahora) for t in tickers]
 
 
-def escribir_json(filas: list[dict], ruta: Path = RUTA_JSON) -> Path:
-    """Escribe la lista de filas en JSON (UTF-8, sin NaN)."""
+def recomendacion_cuant(ruta: Path = RUTA_V5_HOY) -> dict | None:
+    """Recomendación cuantitativa (Top-5 de V5) desde v5_hoy.json, o None si no existe o no es legible."""
+    if not ruta.is_file():
+        return None
+    try:
+        hoy = json.loads(ruta.read_text(encoding="utf-8"))
+        top = hoy.get("top") or []
+        if not top:
+            return None
+        return {
+            "fecha": hoy.get("fecha"),
+            "regimen": hoy.get("regimen"),
+            "regimen_hoy": hoy.get("regimen_hoy"),
+            "tickers": [str(r["ticker"]) for r in top],
+            "pesos": {str(r["ticker"]): float(r["peso"]) for r in top},
+        }
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def escribir_json(filas: list[dict], ruta: Path = RUTA_JSON, rec: dict | None = None) -> Path:
+    """Escribe el escaneo y la recomendación cuantitativa en JSON (UTF-8, sin NaN).
+
+    Formato: {"escaneo": [filas], "recomendacion_cuant": {...} o null}.
+    """
     ruta.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"escaneo": filas, "recomendacion_cuant": rec}
     with open(ruta, "w", encoding="utf-8") as fh:
-        json.dump(filas, fh, ensure_ascii=False, indent=2, allow_nan=False)
+        json.dump(payload, fh, ensure_ascii=False, indent=2, allow_nan=False)
     return ruta
 
 
@@ -252,7 +271,7 @@ def recalcular_v5(hoy: pd.Timestamp, dir_datos: Path = DATA_DIR) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Escáner diario de señales (E1–E5) y cartera V5.")
+    parser = argparse.ArgumentParser(description="Escáner diario de señales (E1–E4) y recomendación cuantitativa V5.")
     parser.add_argument("--v5", action="store_true", help="recalcula la cartera V5 antes del escaneo")
     args = parser.parse_args(argv)
 
@@ -275,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Ningún ticker válido: no se sobrescribe el JSON anterior.", file=sys.stderr)
         return 1
 
-    escribir_json(filas, RUTA_JSON)  # rutas leídas al llamar (permite redirigirlas en tests)
+    escribir_json(filas, RUTA_JSON, recomendacion_cuant(RUTA_V5_HOY))  # rutas leídas al llamar (tests)
     anadidas = anexar_csv(filas, RUTA_CSV, ahora)
     print(f"Escaneo: {len(filas) - len(errores)} OK, {len(errores)} errores; "
           f"{anadidas} filas nuevas en signals_log.csv.")

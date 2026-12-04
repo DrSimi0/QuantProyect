@@ -1,11 +1,12 @@
-"""Estrategias E1–E5 (especificación: .quantlab/shared/research_notes/formalizacion_E1_E4.md).
+"""Estrategias E1–E4 (especificación: .quantlab/shared/research_notes/formalizacion_E1_E4.md).
+
+V5 no es una estrategia: es una recomendación de acciones (src/portfolio_v5.py) que se analiza con E1–E4.
 
 Causalidad: el valor en t usa solo datos <= t (indicadores de src.indicators causales;
 las reglas solo miran t y barras anteriores). Las señales son estados sostenidos en
 {-1, 0, 1} = L - S, donde L y S son dos máquinas de estados independientes (largo y corto).
 No aplican posiciones ni costes: eso es de src.backtester.
 """
-import importlib.util
 import math
 
 import numpy as np
@@ -231,20 +232,6 @@ def senal_e4(df: pd.DataFrame, **p) -> pd.Series:
 
 
 # ==========================================
-# E5 — Cartera V5 (módulo de Antigravity, import perezoso)
-# ==========================================
-_V5_DISPONIBLE = importlib.util.find_spec("src.portfolio_v5") is not None
-
-
-def senal_e5(df: pd.DataFrame, ticker: str = "", **p) -> pd.Series:
-    """E5 = portfolio_v5.posicion_activo(df, ticker). Si src/portfolio_v5.py no existe, NaN."""
-    if not _V5_DISPONIBLE:
-        return pd.Series(np.nan, index=df.index, dtype=float)
-    from src import portfolio_v5  # import perezoso: evita cargar la cartera si no se usa
-    return portfolio_v5.posicion_activo(df, ticker, **p).astype(float)
-
-
-# ==========================================
 # Señales individuales por indicador
 # ==========================================
 def _signo(a: pd.Series, b) -> pd.Series:
@@ -322,30 +309,20 @@ STRATEGIES: dict[str, dict] = {
         "params": dict(DEFAULT_PARAMS["E4"]),
         "fn": senal_e4,
     },
-    "E5": {
-        "nombre": "Cartera V5 (portfolio_v5)",
-        "descripcion": (
-            "Posición de la cartera V5 del ticker." if _V5_DISPONIBLE
-            else "Cartera V5: src/portfolio_v5.py no disponible; devuelve NaN."
-        ),
-        "familias": ["cartera"],
-        "indicadores": [],
-        "params": dict(DEFAULT_PARAMS["E5"]),
-        "fn": senal_e5,
-    },
 }
+# V5 (src/portfolio_v5.py) ya no es estrategia: es una recomendación de acciones para analizar con E1–E4.
 
 
 # ==========================================
 # Mandato global
 # ==========================================
 def mandato_global(senales: dict[str, float], squeeze: bool) -> str:
-    """Mandato a partir de las señales de E1..E5.
+    """Mandato a partir de las señales de E1..E4.
 
     squeeze -> "ALERTA: VOLATILIDAD". Si no, con S = suma y n = número de señales:
     S >= ceil(n/2) -> "COMPRA / MANTENER LARGO"; S <= -ceil(n/2) -> "LIQUIDAR A CASH"; si no "NEUTRAL".
     Casos no cubiertos por el contrato (decisión de implementación): n = 0 -> "NEUTRAL";
-    un valor NaN (p. ej. E5 no elegible) hace S = NaN y el resultado es "NEUTRAL".
+    un valor NaN hace S = NaN y el resultado es "NEUTRAL".
     """
     if squeeze:
         return "ALERTA: VOLATILIDAD"

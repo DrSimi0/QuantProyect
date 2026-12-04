@@ -105,14 +105,39 @@ def test_raiz_alternativa_solo_con_dry_run(tmp_path):
     assert not (otra / "reports").exists()
 
 
-def test_val_rechazado_si_la_particion_ya_se_uso(tmp_path, monkeypatch):
+def test_val_rechazado_si_ya_hay_ensayo_v5_en_la_particion(tmp_path, monkeypatch):
     _desbloquear("val", tmp_path)
-    ledger.log_trial(strategy="E1", params={}, metrics={}, partition="val", root=_raiz(tmp_path),
+    ledger.log_trial(strategy="V5", params={}, metrics={}, partition="val", root=_raiz(tmp_path),
                      approved_by_user=True)
     llamado = []
     monkeypatch.setattr(pv, "construir_cartera", lambda *a, **k: llamado.append(1))
     assert run_v5.main(["--particion", "val", "--sims", "20"]) == 2
     assert llamado == []
+
+
+def test_val_no_bloqueada_por_ensayos_e1_e4_de_la_misma_particion(tmp_path, monkeypatch):
+    _descargas_falsas(monkeypatch)
+    _desbloquear("val", tmp_path)
+    for e in ("E1", "E2", "E3", "E4"):   # 44 ensayos de run_caso no cuentan para V5
+        ledger.log_trial(strategy=e, params={}, metrics={}, partition="val", root=_raiz(tmp_path),
+                         approved_by_user=True)
+    assert run_v5.main(["--particion", "val", "--sims", "20"]) == 0
+    lineas = ledger.read_jsonl(_raiz(tmp_path) / ".quantlab" / "trials.jsonl")
+    assert [t["strategy"] for t in lineas].count("V5") == 1
+
+
+def test_guardia_v5_ignora_registros_correction(tmp_path):
+    _desbloquear("val", tmp_path)
+    ledger.log_trial(strategy="V5", params={}, metrics={}, partition="val", root=_raiz(tmp_path),
+                     approved_by_user=True)
+    with (_raiz(tmp_path) / ".quantlab" / "trials.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "correction", "strategy": "V5", "partition": "val"}) + "\n")
+    # hay un V5 real: sigue bloqueada; y sin el V5 real, la corrección sola no bloquea
+    with pytest.raises(run_v5.RechazoError):
+        run_v5._verificar_particion_v5("val", _raiz(tmp_path))
+    (_raiz(tmp_path) / ".quantlab" / "trials.jsonl").write_text(
+        json.dumps({"type": "correction", "strategy": "V5", "partition": "val"}) + "\n", encoding="utf-8")
+    run_v5._verificar_particion_v5("val", _raiz(tmp_path))   # no lanza
 
 
 def _precios_planos(desde: str, hasta: str):

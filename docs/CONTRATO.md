@@ -88,3 +88,5 @@ Paleta: bg `#0B0E14`, panel `#131722`, panel2 `#1C212C`, borde `#2A2E39`, texto 
   - Coste V5 = 0.001 por lado (20 pb ida y vuelta, fiel al notebook y más conservador que project.yaml; se declara).
   - Resultados oficiales de V5: uno por partición (IS = construir_cartera('2010-01-01','2019-12-31')).
   - `data/v5_holdings.csv`, que el escáner genera hasta hoy, sirve solo para el análisis LIVE y el modo exploración; los agentes del laboratorio no calculan métricas VAL/OOS a partir de él.
+## Cambios v1.4 — V5 deja de ser estrategia (recomendación)
+V5 (`src/portfolio_v5.py`) ya no es la estrategia E5: es una **recomendación por análisis cuantitativo** (Top-5 de `data/v5_hoy.json`) para analizar con E1–E4, no una señal de compra. `strategies.STRATEGIES` contiene solo E1–E4 y `mandato_global` opera con E1–E4. El escáner no emite `E5` y `signals_log.csv`/`latest_market_scan.json` usan el nuevo esquema: `latest_market_scan.json` pasa a `{"escaneo": [...], "recomendacion_cuant": {tickers, pesos, fecha, regimen} | null}`. `config.DEFAULT_PARAMS["E5"]` se conserva porque lo usa el motor V5.

@@ -51,7 +51,7 @@ jobs:
         if: steps.modo.outputs.v5 == 'true'
         run: python src/scanner.py --v5
 
-      - name: Escáner diario (E1–E5)
+      - name: Escáner diario (E1–E4 + recomendación V5)
         if: steps.modo.outputs.v5 != 'true'
         run: python src/scanner.py
 
