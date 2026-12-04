@@ -1,6 +1,6 @@
 """Cartera V5 "Las 3 mejoras" (src/portfolio_v5.py): caso oficial por partición (is, val, oos).
 
-Uso (desde trading_quant_system/):
+Uso (desde la raíz del proyecto):
     python scripts/run_v5.py --particion is
     python scripts/run_v5.py --particion is --dry-run --sims 50
 
@@ -30,8 +30,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-RAIZ_REPO = Path(__file__).resolve().parents[1]       # trading_quant_system/
-RAIZ_PROYECTO = Path(__file__).resolve().parents[2]   # QuantProyect/
+RAIZ_REPO = Path(__file__).resolve().parents[1]       # raíz del proyecto (app + reports/ + .quantlab/)
+RAIZ_PROYECTO = RAIZ_REPO                             # layout plano: la raíz del repo es la del proyecto
 CARPETA_APP = RAIZ_REPO / "data" / "oficial"          # destino de la exportación para la app
 for _ruta in (RAIZ_REPO, RAIZ_REPO / "scripts"):
     if str(_ruta) not in sys.path:

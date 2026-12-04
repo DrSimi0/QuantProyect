@@ -62,7 +62,7 @@ TIEMPO_MAX_DESCARGA_S = 2700          # tope por descarga (universo, y ^IRX apar
 COBERTURA_MIN = 0.85                  # descarga válida si cobertura_efectiva >= 85 %
 FALLIDOS_MAX = 0.05                   # y fallidos <= 5 % de los miembros de la ventana
 IS_FIN = pd.Timestamp("2019-12-31")   # solo las descargas con fecha_fin <= IS_FIN se cachean en disco
-CARPETA_CACHE_IS = RAIZ.parents[0] / "data" / "is" / "v5_cache"   # QuantProyect/data/is/v5_cache
+CARPETA_CACHE_IS = RAIZ / "data" / "is" / "v5_cache"   # <raíz>/data/is/v5_cache
 def _sleep(segundos: float) -> None:
     """Espera (time.sleep resuelto en cada llamada, para que tests puedan parchearlo)."""
     time.sleep(segundos)

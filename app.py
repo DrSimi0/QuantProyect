@@ -29,7 +29,7 @@ from plotly.subplots import make_subplots
 st.set_page_config(page_title="QUANT TERMINAL", page_icon="📈", layout="wide")
 
 RAIZ_REPO = Path(__file__).resolve().parent
-RAIZ_PROYECTO = RAIZ_REPO.parent                 # QuantProyect/: aquí está reports/ (solo respaldo local)
+RAIZ_PROYECTO = RAIZ_REPO                        # layout plano: reports/ (respaldo local) está en la raíz
 if str(RAIZ_REPO) not in sys.path:
     sys.path.insert(0, str(RAIZ_REPO))
 

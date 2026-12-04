@@ -1,6 +1,6 @@
 """Caso de estudio: estrategias E1-E4 sobre varios tickers, en una partición (is, val, oos).
 
-Uso (desde trading_quant_system/):
+Uso (desde la raíz del proyecto):
     python scripts/run_caso.py --particion is
     python scripts/run_caso.py --particion is --dry-run --sims 50 --tickers SPY QQQ
 
@@ -33,7 +33,7 @@ Reglas que aplica (docs/CONTRATO.md v1.1):
   ('run_caso:corrida' o 'run_caso:sensibilidad'). El ticker va dentro de `params`. En IS no se
   vuelve a registrar una configuración que ya consta en trials.jsonl (mismo config_hash).
 - Exportación (no dry-run): resumen.json, resumen.md, equity_*.csv y trades_*.csv se copian a
-  trading_quant_system/data/oficial/caso_<p>/ (lo lee la app). Se sobrescriben los archivos con el mismo
+  data/oficial/caso_<p>/ (lo lee la app). Se sobrescriben los archivos con el mismo
   nombre; no se borran los de tickers que ya no se evalúan.
 - --dry-run: datos sintéticos, sin red, sin registro y sin exportar. Salida por defecto reports/caso_<p>_dryrun.
 """
@@ -53,8 +53,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-RAIZ_REPO = Path(__file__).resolve().parents[1]       # trading_quant_system/
-RAIZ_PROYECTO = Path(__file__).resolve().parents[2]   # QuantProyect/
+RAIZ_REPO = Path(__file__).resolve().parents[1]       # raíz del proyecto (app + reports/ + .quantlab/)
+RAIZ_PROYECTO = RAIZ_REPO                             # layout plano: la raíz del repo es la del proyecto
 CARPETA_APP = RAIZ_REPO / "data" / "oficial"          # destino de la exportación para la app
 TOOLKIT = Path("C:/Users/leono/OneDrive/Documentos/QUANT TRADING/AI QUANTS LAB/core/toolkit")
 for _ruta in (RAIZ_REPO, TOOLKIT):
