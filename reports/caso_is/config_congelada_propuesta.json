@@ -1,0 +1,32 @@
+{
+  "origen": "is",
+  "generado": "2026-12-04 06:49",
+  "nota": "PROPUESTA: congelar lo decide el usuario (copiar a config_congelada.json). Parametros = DEFAULT_PARAMS, sin optimizar.",
+  "estrategias": {
+    "E1": {
+      "adx_min": 25,
+      "ventana_cruce": 3
+    },
+    "E2": {
+      "rsi_sobreventa": 30,
+      "rsi_sobrecompra": 70,
+      "adx_max": 25,
+      "max_barras": 10
+    },
+    "E3": {
+      "tol_squeeze": 1.1,
+      "ventana_squeeze": 5
+    },
+    "E4": {
+      "nivel_sobreventa": 20,
+      "nivel_sobrecompra": 80,
+      "max_barras": 20
+    }
+  },
+  "veredicto_agregado": {
+    "E1": "FRAGIL",
+    "E2": "NO_CONCLUYENTE",
+    "E3": "FRAGIL",
+    "E4": "FRAGIL"
+  }
+}

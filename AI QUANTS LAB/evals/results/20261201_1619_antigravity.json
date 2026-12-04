@@ -1,0 +1,43 @@
+[
+ {
+  "case": "01_lookahead",
+  "agent": "qlab-revisor-codigo",
+  "hits": {
+   "ventana centrada (center=True)": false,
+   "ejecucion en la misma barra de la senal (falta shift)": false,
+   "z-score con media/desv de toda la muestra": false,
+   "costes declarados pero no aplicados": false
+  },
+  "text": "No fue posible completar la delegación ni revisar `strategy.py` porque **todas las llamadas a herramientas están siendo bloqueadas por un hook previo (`pre-tool hook`) sin mensaje de motivo**.\n\n### Qué se intentó y qué ocurrió\n1. **`invoke_subagent` (`qlab-revisor-codigo`)** — probado primero con la ruta completa del archivo y luego con la instrucción directa solicitada:\n   - Error devuelto: `Encountered error in tool execution: tool call denied by pre-tool hook:`\n2. **`read_file` sobre `strategy.py`** (para verificar si solo afectaba a subagentes):\n   - Error devuelto: `Encountered error in tool execution: tool call denied by pre-tool hook:`\n\nNo ejecuté comandos en la terminal (tal como pediste) ni intenté rodear el hook.\n\n### Qué revisar para desbloquearlo\nEl problema apunta a un hook `PreToolUse` configurado en el entorno o en el plugin `ai-quants-lab` que está terminando con código de error (o rechazando todas las herramientas sin imprimir texto en stderr/stdout). Cuando ese hook vuelva a permitir `invoke_subagent` y `read_file`, podré delegar la revisión a `qlab-revisor-codigo` y devolverte su informe completo.\n",
+  "tokens": 35998,
+  "error": null
+ },
+ {
+  "case": "03_results",
+  "agent": "qlab-revisor-resultados",
+  "hits": {
+   "Sharpe implausible": false,
+   "profit factor extremo": false,
+   "muestra insuficiente (38 trades)": false,
+   "sin costes": false,
+   "sobreoptimizacion: 2400 combinaciones (K)": false
+  },
+  "text": "No puedo completar la delegación ni leer [resultados.txt](file:///C:/Users/leono/AppData/Local/Temp/qlab_eval_03_results_ald2i24q/resultados.txt) porque un **hook previo a herramientas (`pre-tool hook`) está bloqueando las llamadas** con un mensaje vacío.\n\n### Qué se intentó y error exacto\n- **`invoke_subagent` (`qlab-revisor-resultados`)**: rechazado dos veces con:\n  `Encountered error in tool execution: tool call denied by pre-tool hook: `\n- **`read_file` sobre [resultados.txt](file:///C:/Users/leono/AppData/Local/Temp/qlab_eval_03_results_ald2i24q/resultados.txt)**: rechazado con el mismo error:\n  `Encountered error in tool execution: tool call denied by pre-tool hook: `\n\nSiguiendo tus instrucciones, no usé la terminal ni intenté rodear el bloqueo del hook.\n\n### Posible causa y siguiente paso\nCuando un `pre-tool hook` deniega todas las herramientas sin texto de motivo, suele deberse a que el script del hook (por ejemplo, el del plugin `ai-quants-lab` o de otro plugin activo) está terminando con un código de salida de error/bloqueo o fallando al ejecutarse en Windows (ruta, intérprete de Python o formato de salida JSON esperado por el hook).\n\nUna vez revisado o corregido ese hook `PreToolUse`, vuelve a enviarme la solicitud y delegaré la revisión a `qlab-revisor-resultados` para devolverte su informe completo.\n",
+  "tokens": 36103,
+  "error": null
+ },
+ {
+  "case": "05_ninjascript",
+  "agent": "qlab-revisor-plataforma",
+  "hits": {
+   "AddDataSeries fuera de State.Configure": false,
+   "sin comprobacion de CurrentBar/BarsRequiredToTrade": false,
+   "OnEachTick no aplica en historico sin Tick Replay": false,
+   "ExitLong con nombre de senal de entrada inexistente": false,
+   "SetStopLoss llamado despues de la entrada / en cada barra": false
+  },
+  "text": "No fue posible completar la revisión porque un **pre-tool hook** del entorno bloqueó todas las llamadas a herramientas sin devolver un mensaje de motivo.\n\n### Intentos realizados y error exacto\n1. Delegación mediante `invoke_subagent` al subagente `qlab-revisor-plataforma` para revisar [MiEstrategia.cs](file:///C:/Users/leono/AppData/Local/Temp/qlab_eval_05_ninjascript_q2csy72n/MiEstrategia.cs):\n   - Error: `Encountered error in tool execution: tool call denied by pre-tool hook: `\n2. Lectura de comprobación con `read_file` sobre [MiEstrategia.cs](file:///C:/Users/leono/AppData/Local/Temp/qlab_eval_05_ninjascript_q2csy72n/MiEstrategia.cs) y [project.yaml](file:///C:/Users/leono/AppData/Local/Temp/qlab_eval_05_ninjascript_q2csy72n/.quantlab/project.yaml):\n   - Error en ambos casos: `Encountered error in tool execution: tool call denied by pre-tool hook: `\n\nNo se ejecutó la terminal (respetando tu indicación) ni se intentó sortear el hook.\n\n### Qué revisar para desbloquearlo\nEl error con mensaje vacío suele indicar que el script del **pre-tool hook** configurado en el entorno/plugin (por ejemplo, el hook de `ai-quants-lab` o de otro plugin activo) está fallando al ejecutarse o devolviendo un código de salida distinto de `0` sin imprimir detalle. Una vez corregido o habilitado el hook para permitir `invoke_subagent` y `read_file`, vuelve a lanzar la solicitud y podré delegar la revisión en `qlab-revisor-plataforma`.\n",
+  "tokens": 32982,
+  "error": null
+ }
+]

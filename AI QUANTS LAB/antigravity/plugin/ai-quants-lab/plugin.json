@@ -1,0 +1,5 @@
+{
+  "name": "ai-quants-lab",
+  "description": "AI QUANTS LAB: orquestador + 10 subagentes quant (Gemini), vigilante IS/VAL/OOS y enlace con la familia Claude.",
+  "author": "AI QUANTS LAB"
+}

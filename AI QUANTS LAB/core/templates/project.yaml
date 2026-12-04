@@ -1,0 +1,67 @@
+# .quantlab/project.yaml — configuracion del AI QUANTS LAB para ESTE proyecto.
+# La leen: el hook vigilante (0 tokens), el toolkit quantlab y todos los agentes qlab-*.
+# Rellena lo marcado con <...>. Valida con:  python -m quantlab check
+
+project: <nombre-del-proyecto>
+platform: <ninjatrader | alpaca | quantconnect | multicharts | pinescript | python>
+language: <csharp | python | powerlanguage | pine>
+
+market:
+  instruments: [<ES>, <NQ>]          # o tickers
+  timeframe: <5m>                     # 1d, 1h, 5m ... (para anualizar)
+  session_hours: 6.5                  # horas por sesion (24 en crypto/forex continuo)
+  trading_days_per_year: 252          # 365 en crypto
+  # periods_per_year: 19656           # opcional: fuerza el factor de anualizacion
+
+# Particiones cronologicas, sin solapes. Todo diseno/ajuste/optimizacion = SOLO IS.
+# VAL y OOS: un solo uso por configuracion congelada, con aprobacion del usuario.
+splits:
+  is:  {start: "<2010-01-01>", end: "<2019-12-31>"}
+  val: {start: "<2020-01-01>", end: "<2022-12-31>"}
+  oos: {start: "<2023-01-01>", end: "<2024-12-31>"}
+
+data:
+  is_paths:  ["<data/is/**>"]
+  # rutas de datos reales (no sinteticos) y notas de calidad
+  notes: "<fuente, zona horaria, ajuste por roll/dividendos>"
+
+# Rutas que el hook BLOQUEA (lectura, escritura o mencion en comandos).
+# Desbloqueo: el usuario crea a mano .quantlab/UNLOCK_VAL o .quantlab/UNLOCK_OOS (vale solo ese dia).
+sealed_paths:
+  - "<data/val/**>"
+  - "<data/oos/**>"
+sealed_by_partition:
+  val: ["<data/val/**>"]
+  oos: ["<data/oos/**>"]
+
+# Subcadenas prohibidas en comandos (ordenes reales, flags de aprobacion, secretos).
+forbidden_commands:
+  - "--approve-oos"
+  - "--approve-holdout"
+  - "live_runner"
+  - "decrypt"
+
+costs:                                # SIEMPRE conservadores
+  commission_rt: <4.0>                # por contrato/accion ida y vuelta (moneda)
+  slippage_ticks: <1>                 # por lado
+  tick_value: <12.5>
+  notes: "<fuente de los costes>"
+
+risk:
+  max_params: 3                       # parametros libres maximos por estrategia
+  prop_firm: null                     # p.ej. {trailing_dd: 2500, daily_loss: 1000}
+
+thresholds:                           # sobrescriben quantlab.verdict.DEFAULTS
+  min_trades: 100
+  sharpe_alert: 3.0
+  sharpe_impossible: 10.0
+  pf_alert: 4.0
+  pf_impossible: 8.0
+  dsr_min: 0.95
+  pbo_max: 0.5
+  wfe_min: 0.5
+
+paths:
+  strategies: "<src/strategies/>"
+  reports: "reports/"
+  shared: ".quantlab/shared/"

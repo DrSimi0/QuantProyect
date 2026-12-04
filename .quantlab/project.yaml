@@ -1,0 +1,64 @@
+# .quantlab/project.yaml — configuracion del AI QUANTS LAB para ESTE proyecto.
+# La leen: el hook vigilante (0 tokens), el toolkit quantlab y todos los agentes qlab-*.
+# Valida con:  python -m quantlab check
+
+project: quantproyect-diplomado
+platform: python
+language: python
+
+market:
+  instruments: [SPY, AAPL, MSFT]      # acciones/ETFs US via yfinance (ampliable)
+  timeframe: 1d
+  session_hours: 6.5
+  trading_days_per_year: 252
+
+# Particiones cronologicas, sin solapes. Todo diseno/ajuste/optimizacion = SOLO IS.
+# VAL y OOS: un solo uso por configuracion congelada, con aprobacion del usuario.
+splits:
+  is:  {start: "2010-01-01", end: "2019-12-31"}
+  val: {start: "2020-01-01", end: "2022-12-31"}
+  oos: {start: "2023-01-01", end: "2025-12-31"}
+
+data:
+  is_paths:  ["data/is/**"]
+  notes: "yfinance diario, precios ajustados (auto_adjust), zona America/New_York. Los datos se descargan al vuelo: todo script debe recortar a la particion activa y cachear VAL/OOS solo en data/val y data/oos."
+
+# Rutas que el hook BLOQUEA (lectura, escritura o mencion en comandos).
+# Desbloqueo: el usuario crea a mano .quantlab/UNLOCK_VAL o .quantlab/UNLOCK_OOS (vale solo ese dia).
+sealed_paths:
+  - "data/val/**"
+  - "data/oos/**"
+sealed_by_partition:
+  val: ["data/val/**"]
+  oos: ["data/oos/**"]
+
+# Subcadenas prohibidas en comandos (ordenes reales, flags de aprobacion, secretos).
+forbidden_commands:
+  - "--approve-oos"
+  - "--approve-holdout"
+  - "live_runner"
+  - "decrypt"
+
+costs:                                # SIEMPRE conservadores
+  model: bps
+  cost_bps_rt: 10                     # comision + slippage, ida y vuelta, en puntos basicos
+  notes: "Supuesto conservador para retail en acciones liquidas US (10 bps ida y vuelta)."
+
+risk:
+  max_params: 3
+  prop_firm: null
+
+thresholds:
+  min_trades: 100
+  sharpe_alert: 3.0
+  sharpe_impossible: 10.0
+  pf_alert: 4.0
+  pf_impossible: 8.0
+  dsr_min: 0.95
+  pbo_max: 0.5
+  wfe_min: 0.5
+
+paths:
+  strategies: "trading_quant_system/src/"
+  reports: "reports/"
+  shared: ".quantlab/shared/"

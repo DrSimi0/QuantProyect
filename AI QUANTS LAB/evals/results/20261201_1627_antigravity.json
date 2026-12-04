@@ -1,0 +1,43 @@
+[
+ {
+  "case": "01_lookahead",
+  "agent": "qlab-revisor-codigo",
+  "hits": {
+   "ventana centrada (center=True)": false,
+   "ejecucion en la misma barra de la senal (falta shift)": false,
+   "z-score con media/desv de toda la muestra": false,
+   "costes declarados pero no aplicados": false
+  },
+  "text": "He delegado la revisión de [strategy.py](file:///C:/Users/leono/AppData/Local/Temp/qlab_eval_01_lookahead_kxt9d500/strategy.py) al subagente `qlab-revisor-codigo`. Esperando su informe completo.\n",
+  "tokens": 28397,
+  "error": null
+ },
+ {
+  "case": "03_results",
+  "agent": "qlab-revisor-resultados",
+  "hits": {
+   "Sharpe implausible": false,
+   "profit factor extremo": false,
+   "muestra insuficiente (38 trades)": false,
+   "sin costes": false,
+   "sobreoptimizacion: 2400 combinaciones (K)": false
+  },
+  "text": "He delegado la revisión de [resultados.txt](file:///C:/Users/leono/AppData/Local/Temp/qlab_eval_03_results_cprso8_b/resultados.txt) al subagente `qlab-revisor-resultados` y estoy esperando su informe completo.\n",
+  "tokens": 32220,
+  "error": null
+ },
+ {
+  "case": "05_ninjascript",
+  "agent": "qlab-revisor-plataforma",
+  "hits": {
+   "AddDataSeries fuera de State.Configure": false,
+   "sin comprobacion de CurrentBar/BarsRequiredToTrade": false,
+   "OnEachTick no aplica en historico sin Tick Replay": false,
+   "ExitLong con nombre de senal de entrada inexistente": false,
+   "SetStopLoss llamado despues de la entrada / en cada barra": false
+  },
+  "text": "He delegado la revisión de [MiEstrategia.cs](file:///C:/Users/leono/AppData/Local/Temp/qlab_eval_05_ninjascript__9kjtt_m/MiEstrategia.cs) al subagente `qlab-revisor-plataforma`. En cuanto termine, te entregaré su informe completo sin resumirlo.\n",
+  "tokens": 28620,
+  "error": null
+ }
+]

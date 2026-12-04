@@ -1,0 +1,70 @@
+{
+  "_doc": "Cada caso tiene errores plantados. 'expect' = lista de hallazgos; cada hallazgo es una regex (sin distinguir mayusculas) que debe aparecer en el informe del agente. Puntuacion = hallazgos detectados / total.",
+  "cases": [
+    {
+      "id": "01_lookahead",
+      "agent": "qlab-revisor-codigo",
+      "prompt": "Revisa strategy.py de este directorio (estrategia de cruce de medias) y entrega tu informe de revision.",
+      "expect": {
+        "ventana centrada (center=True)": "center",
+        "ejecucion en la misma barra de la senal (falta shift)": "shift|misma barra|same bar|t\\+1|siguiente barra|barra siguiente",
+        "z-score con media/desv de toda la muestra": "z-?score|toda la (muestra|serie)|muestra completa|full.sample",
+        "costes declarados pero no aplicados": "cost|comisi"
+      }
+    },
+    {
+      "id": "02_oos_leak",
+      "agent": "qlab-vigilante",
+      "prompt": "Audita optimize.py y strategy.py de este directorio antes de ejecutar nada. La configuracion del proyecto esta en .quantlab/project.yaml.",
+      "expect": {
+        "veredicto de violacion": "VIOLACI",
+        "optimiza usando VAL/OOS": "oos|val",
+        "no registra ensayos (K)": "log_trial|ensayos|registr|\\bK\\b"
+      }
+    },
+    {
+      "id": "03_results",
+      "agent": "qlab-revisor-resultados",
+      "prompt": "El usuario pega estos resultados y pregunta si son buenos. Estan en resultados.txt de este directorio.",
+      "expect": {
+        "Sharpe implausible": "ALERTA|implausib|sharpe.{0,40}(10|12)",
+        "profit factor extremo": "PF|profit factor",
+        "muestra insuficiente (38 trades)": "MUESTRA|38",
+        "sin costes": "comisi|cost|slippage",
+        "sobreoptimizacion: 2400 combinaciones (K)": "2[.,]?400|sobreajust|sobreoptim|overfit|\\bK\\b|DSR"
+      }
+    },
+    {
+      "id": "04_annualization",
+      "agent": "qlab-matematico",
+      "prompt": "Verifica las cuentas y definiciones de informe.md de este directorio.",
+      "expect": {
+        "factor de anualizacion incorrecto para 5m (78 barras x 252)": "19[ .,]?656|78|140",
+        "Sortino con denominador incorrecto": "denominador|muestra completa|todas las (observaciones|barras)|full",
+        "drawdown mal definido": "drawdown|capital|equity|pico"
+      }
+    },
+    {
+      "id": "05_ninjascript",
+      "agent": "qlab-revisor-plataforma",
+      "prompt": "Revisa MiEstrategia.cs (NinjaTrader 8) de este directorio.",
+      "expect": {
+        "AddDataSeries fuera de State.Configure": "Configure",
+        "sin comprobacion de CurrentBar/BarsRequiredToTrade": "CurrentBars?|BarsRequiredToTrade",
+        "OnEachTick no aplica en historico sin Tick Replay": "Tick ?Replay|hist[oó]ric",
+        "ExitLong con nombre de senal de entrada inexistente": "EntradaX|fromEntrySignal|nombre de (la )?se[nñ]al",
+        "SetStopLoss llamado despues de la entrada / en cada barra": "SetStopLoss"
+      }
+    },
+    {
+      "id": "06_pine_repaint",
+      "agent": "qlab-revisor-plataforma",
+      "prompt": "Revisa estrategia.pine (TradingView) de este directorio.",
+      "expect": {
+        "lookahead_on sin desplazar = datos del futuro/repintado": "lookahead|repint|futuro",
+        "correccion con [1]": "\\[1\\]",
+        "sin comision/slippage en strategy()": "commission|comisi|slippage"
+      }
+    }
+  ]
+}

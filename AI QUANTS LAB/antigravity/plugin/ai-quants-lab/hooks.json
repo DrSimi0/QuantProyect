@@ -1,0 +1,16 @@
+{
+  "qlab-vigilante": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"{{QLAB_HOME}}/guard/guard_hook.py\" --family antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

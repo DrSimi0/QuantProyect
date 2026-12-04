@@ -1,0 +1,7 @@
+﻿//@version=5
+strategy("HTF trend", overlay=true)
+htfClose = request.security(syminfo.tickerid, "D", close, lookahead=barmerge.lookahead_on)
+longCond = close > htfClose and ta.crossover(ta.ema(close, 9), ta.ema(close, 21))
+if longCond
+    strategy.entry("L", strategy.long)
+strategy.exit("X", "L", profit=200, loss=100)

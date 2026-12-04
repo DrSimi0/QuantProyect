@@ -1,0 +1,19 @@
+# Caché de precios descargados de Yahoo (pesada y con licencia de datos)
+data/
+# Particiones selladas (por si acaso)
+**/data/val/
+**/data/oos/
+# Desbloqueos y log local del laboratorio
+.quantlab/UNLOCK_*
+.quantlab/guard.log
+# Entornos y temporales
+venv/
+vrnv/
+env/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+.claude/settings.local.json
+*_dryrun/

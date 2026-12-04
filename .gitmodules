@@ -1,0 +1,3 @@
+[submodule "trading_quant_system"]
+	path = trading_quant_system
+	url = https://github.com/DrSimi0/trading_quant_system.git

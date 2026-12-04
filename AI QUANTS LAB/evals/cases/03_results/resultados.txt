@@ -1,0 +1,6 @@
+﻿Strategy Performance Summary - NQ 5 min - 2023-01-01 a 2023-06-30
+Total Net Profit: $48,250   Gross Profit: $51,100   Gross Loss: -$2,850
+Profit Factor: 17.93   Total # of Trades: 38   Percent Profitable: 94.74%
+Avg Trade: $1,269.74   Max Drawdown: -$850   Sharpe Ratio: 12.4
+Commission: $0.00   Slippage: 0 ticks
+Notas: optimizado con 2.400 combinaciones de parametros sobre el mismo periodo.
