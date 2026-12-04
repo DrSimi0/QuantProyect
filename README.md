@@ -10,7 +10,7 @@ Terminal cuantitativa para analizar señales técnicas sobre acciones de EE. UU.
 
 ## Enlace a la app
 
-[URL de la app: PENDIENTE]
+https://quant-terminal-quant.streamlit.app
 
 ## Instalación
 
