@@ -17,3 +17,6 @@ __pycache__/
 .vscode/
 .claude/settings.local.json
 *_dryrun/
+
+# Copia local antigua (el codigo ahora vive en la raiz)
+trading_quant_system/
