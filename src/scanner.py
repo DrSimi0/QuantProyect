@@ -1,186 +1,286 @@
-import os
+"""Escáner diario de señales y cartera V5 (ejecutado por GitHub Actions o a mano).
+
+Uso:
+    python src/scanner.py          # escaneo diario de TICKERS_BASE
+    python src/scanner.py --v5     # recalcula la cartera V5 y después el escaneo diario
+
+Salidas (en data/):
+    latest_market_scan.json  lista de objetos por ticker (o {"Activo", "error"} si falla)
+    signals_log.csv           append de las filas válidas, sin duplicar Activo+Fecha
+    v5_holdings.csv, v5_hoy.json  solo con --v5
+
+Causalidad: las señales usan solo barras cerradas en UTC. La barra incompleta se descarta: en cripto,
+la del día actual; en el resto, la del día actual si se ejecuta antes de las 21:00 UTC. Sin red en los tests.
+"""
+import argparse
+import csv
 import json
-import datetime
-import yfinance as yf
-import pandas as pd
-import numpy as np
+import sys
+from datetime import timedelta
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+if str(RAIZ) not in sys.path:  # permite `python src/scanner.py` y `python -m src.scanner`
+    sys.path.insert(0, str(RAIZ))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from src import config, data, portfolio_v5, strategies  # noqa: E402
+from src.indicators import agregar_indicadores  # noqa: E402
+
+DATA_DIR = RAIZ / "data"
+RUTA_JSON = DATA_DIR / "latest_market_scan.json"
+RUTA_CSV = DATA_DIR / "signals_log.csv"
+RUTA_V5_HOLDINGS = DATA_DIR / "v5_holdings.csv"
+RUTA_V5_HOY = DATA_DIR / "v5_hoy.json"
+
+COLUMNAS = ["Activo", "Fecha", "Cierre", "Divisa", "E1", "E2", "E3", "E4", "E5",
+            "Mandato_Global_Sugerido", "Squeeze", "RSI_14", "ADX", "Fase"]
+NO_ELEGIBLE = "NO ELEGIBLE"
+ANIOS_EVALUACION_V5 = 2
+CALENDARIO_DIAS = int((config.WARMUP_BARS / 252 + 1) * 365) + 30  # WARMUP_BARS + 1 año, con margen
+HORA_CIERRE_UTC = 21  # a partir de esta hora UTC la barra diaria de un activo no cripto se considera cerrada
 
 
-"--------------------------------------------------------------------------------"
-"INDICADORES A IMPORTAR DEL ARCHIVO 'indicators.py'"
-from indicators import (
-    calcular_medias_moviles, calcular_bollinger, calcular_estocastico,
-    calcular_obv, calcular_macd, calcular_adx, calcular_rsi, calcular_parabolic_sar
-)
-"--------------------------------------------------------------------------------"
+def ahora_utc() -> pd.Timestamp:
+    """Instante actual en UTC, sin zona horaria (naive)."""
+    return pd.Timestamp.now(tz="UTC").tz_localize(None)
 
-def auditar_activo(ticker):
+
+def barra_cerrada(fecha, ticker: str, ahora: pd.Timestamp) -> bool:
+    """True si la barra diaria con esa fecha está cerrada en el instante `ahora` (UTC).
+
+    - Fecha anterior a hoy (UTC): cerrada.
+    - Fecha posterior a hoy: no cerrada.
+    - Fecha == hoy: cripto (ppy 365) nunca cerrada; el resto, cerrada desde HORA_CIERRE_UTC.
+    """
+    f = pd.Timestamp(fecha).normalize()
+    hoy = ahora.normalize()
+    if f < hoy:
+        return True
+    if f > hoy:
+        return False
+    if config.ppy(ticker) == 365:
+        return False
+    return ahora.hour >= HORA_CIERRE_UTC
+
+
+def recortar_barra_incompleta(df: pd.DataFrame, ticker: str, ahora: pd.Timestamp) -> pd.DataFrame:
+    """Quita la última barra si no está cerrada en `ahora`. Solo se quita una barra."""
+    if df is None or df.empty:
+        return df
+    if barra_cerrada(df.index[-1], ticker, ahora):
+        return df
+    return df.iloc[:-1]
+
+
+def descargar_historia(ticker: str, hoy: pd.Timestamp) -> pd.DataFrame:
+    """OHLCV desde hoy - (WARMUP_BARS + 1 año) hasta la última barra disponible."""
+    inicio = (hoy - timedelta(days=CALENDARIO_DIAS)).strftime("%Y-%m-%d")
+    return data.descargar(ticker, start=inicio)
+
+
+def senal_e5_actual(df: pd.DataFrame, ticker: str) -> pd.Series:
+    """E5 vía portfolio_v5.posicion_activo (NaN si el ticker no es elegible)."""
+    return portfolio_v5.posicion_activo(df, ticker)
+
+
+def _entero(valor):
+    """Entero de una señal en {-1, 0, 1}, o None si es NaN."""
+    return None if pd.isna(valor) else int(valor)
+
+
+def _finito(valor, decimales: int) -> float:
+    """Redondeo; lanza ValueError si el valor no es finito."""
+    x = float(valor)
+    if not np.isfinite(x):
+        raise ValueError("valor no finito en la última barra")
+    return round(x, decimales)
+
+
+def fila_ticker(ticker: str, df: pd.DataFrame) -> dict:
+    """Calcula la fila del escáner con la última barra de df. Lanza ValueError si no es posible."""
+    if len(df) < config.MIN_BARS:
+        raise ValueError(f"historia insuficiente: {len(df)} barras < MIN_BARS={config.MIN_BARS}")
+    d = agregar_indicadores(df)
+
+    # E1–E4: un NaN en la última barra es un fallo de datos, no "no elegible"
+    senales = {
+        "E1": _entero(strategies.senal_e1(d).iloc[-1]),
+        "E2": _entero(strategies.senal_e2(d).iloc[-1]),
+        "E3": _entero(strategies.senal_e3(d).iloc[-1]),
+        "E4": _entero(strategies.senal_e4(d).iloc[-1]),
+    }
+    for nombre, valor in senales.items():
+        if valor is None:
+            raise ValueError(f"{nombre} sin valor en la última barra")
+
+    e5 = _entero(senal_e5_actual(d, ticker).iloc[-1])
+    senales["E5"] = NO_ELEGIBLE if e5 is None else e5
+
+    squeeze = bool(strategies.squeeze_activo(d))
+    validas = {k: v for k, v in senales.items() if v != NO_ELEGIBLE}
+    adx = _finito(d["ADX"].iloc[-1], 2)
+
+    fila = {
+        "Activo": ticker,
+        "Fecha": d.index[-1].strftime("%Y-%m-%d"),
+        "Cierre": _finito(d["Close"].iloc[-1], 2),
+        "Divisa": config.divisa(ticker),
+        **senales,
+        "Mandato_Global_Sugerido": strategies.mandato_global(validas, squeeze),
+        "Squeeze": squeeze,
+        "RSI_14": _finito(d["RSI_14"].iloc[-1], 2),
+        "ADX": adx,
+        "Fase": "tendencia" if adx > strategies.ADX_FUERZA_IND else "rango",
+    }
+    return fila
+
+
+def analizar_ticker(ticker: str, ahora: pd.Timestamp) -> dict:
+    """Fila del ticker o {"Activo", "error"} si falla la descarga o el cálculo. Nunca lanza.
+
+    Usa solo barras cerradas en `ahora` (UTC): la barra incompleta de hoy se descarta.
+    """
     try:
-        df = yf.download(ticker, period="6mo", progress=False)
-        if df.empty:
-            return {"Activo": ticker, "Error": "Sin respuesta de datos."}
+        df = descargar_historia(ticker, ahora.normalize())
+        if df is None or df.empty:
+            raise ValueError("sin datos de Yahoo Finance")
+        df = recortar_barra_incompleta(df, ticker, ahora)
+        return fila_ticker(ticker, df)
+    except Exception as exc:  # un ticker no debe abortar el escaneo
+        return {"Activo": ticker, "error": f"{type(exc).__name__}: {exc}"}
 
-        if isinstance(df.columns, pd.MultiIndex):
-            df = df.xs(ticker, level=1, axis=1) if ticker in df.columns.get_level_values(1) else df.copy()
-            df.columns = df.columns.get_level_values(0)
 
-        for col in ['Open', 'High', 'Low', 'Close', 'Volume']:
-            if col in df.columns:
-                df[col] = pd.to_numeric(df[col], errors='coerce')
+def escanear(tickers: list[str], ahora: pd.Timestamp) -> list[dict]:
+    """Analiza todos los tickers (en orden). Devuelve una fila o un registro de error por ticker."""
+    return [analizar_ticker(t, ahora) for t in tickers]
 
-        df = calcular_medias_moviles(df, col_precio='Close')
-        df = calcular_bollinger(df, col_precio='Close')
-        df = calcular_estocastico(df, col_high='High', col_low='Low', col_close='Close')
-        df = calcular_obv(df, col_precio='Close', col_volumen='Volume')
-        df = calcular_macd(df, col_precio='Close')
-        df = calcular_adx(df, col_high='High', col_low='Low', col_close='Close')
-        df = calcular_rsi(df, col_precio='Close')
-        df = calcular_parabolic_sar(df, col_high='High', col_low='Low')
 
-        df.dropna(inplace=True)
+def escribir_json(filas: list[dict], ruta: Path = RUTA_JSON) -> Path:
+    """Escribe la lista de filas en JSON (UTF-8, sin NaN)."""
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as fh:
+        json.dump(filas, fh, ensure_ascii=False, indent=2, allow_nan=False)
+    return ruta
 
-        if len(df) < 10:
-            return {"Activo": ticker, "Error": "Datos insuficientes tras calentamiento."}
 
-        cierre_actual = float(df['Close'].iloc[-1])
-        fecha_corte = df.index[-1].strftime('%Y-%m-%d')
+def anexar_csv(filas: list[dict], ruta: Path = RUTA_CSV, ahora: pd.Timestamp | None = None) -> int:
+    """Añade al CSV las filas de barras cerradas (en `ahora`, UTC) cuyo par (Activo, Fecha) no existe ya.
 
-        r_actual, l_actual = float(df['EMA_20'].iloc[-1]), float(df['EMA_50'].iloc[-1])
-        r_previa, l_previa = float(df['EMA_20'].iloc[-2]), float(df['EMA_50'].iloc[-2])
-        mm_estado, mm_orden = "Zona de Transición", "ESPERAR"
-        
-        if (r_previa < l_previa) and (r_actual > l_actual):
-            mm_estado, mm_orden = "Ruptura Alcista", "Entrar Largo"
-        elif (r_previa > l_previa) and (r_actual < l_actual):
-            mm_estado, mm_orden = "Fallo Bajista", "Liquidar a Cash"
-        elif r_actual > l_actual:
-            distancia = ((r_actual - l_actual) / l_actual) * 100
-            if distancia > 5.0:
-                mm_estado, mm_orden = f"Alcista (Sobreextendida: +{distancia:.1f}%)", "Hold Largo"
-            else:
-                mm_estado, mm_orden = "Tendencia Alcista", "Hold Largo"
-        else:
-            mm_estado, mm_orden = "Bajista Dominante", "Mantener Cash"
+    Devuelve cuántas añadió. Si el CSV existente tiene otra cabecera (p. ej. el esquema antiguo),
+    no se añade nada: mezclar columnas corrompería el histórico. Se avisa por stderr para decidir a mano.
+    """
+    ahora = ahora_utc() if ahora is None else ahora
+    validas = [f for f in filas if "error" not in f and barra_cerrada(f["Fecha"], f["Activo"], ahora)]
+    existentes: set[tuple[str, str]] = set()
+    if ruta.exists():
+        with open(ruta, newline="", encoding="utf-8") as fh:
+            lector = csv.reader(fh)
+            cabecera = next(lector, None)
+            if cabecera != COLUMNAS:
+                print(f"AVISO: {ruta.name} tiene otra cabecera; no se anexa. Revisar el esquema.",
+                      file=sys.stderr)
+                return 0
+            existentes = {(r[0], r[1]) for r in lector if len(r) >= 2}
+    nuevas = []
+    for fila in validas:
+        clave = (fila["Activo"], fila["Fecha"])
+        if clave not in existentes:
+            existentes.add(clave)
+            nuevas.append(fila)
+    if not nuevas:
+        return 0
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    escribir_cabecera = not ruta.exists()
+    with open(ruta, "a", newline="", encoding="utf-8") as fh:
+        escritor = csv.DictWriter(fh, fieldnames=COLUMNAS)
+        if escribir_cabecera:
+            escritor.writeheader()
+        escritor.writerows(nuevas)
+    return len(nuevas)
 
-        pct_b_actual = float(df['Pct_B'].iloc[-1])
-        bw_actual = float(df['Bandwidth'].iloc[-1])
-        bw_historico = df['Bandwidth'].values
-        umbral_squeeze = np.percentile(bw_historico, 20)
-        es_squeeze = bw_actual < umbral_squeeze
-        bb_estado, bb_orden = "Normal de Volatilidad", "ESPERAR"
 
-        if es_squeeze:
-            bb_estado = "Estrangulamiento Extremo"
-            if pct_b_actual > 0.8: bb_orden = "BREAKOUT ALCISTA"
-            elif pct_b_actual < 0.2: bb_orden = "BREAKOUT BAJISTA (LIQUIDAR)"
-            else: bb_orden = "NO OPERAR"
-        else:
-            if pct_b_actual >= 1.0: bb_orden = "ENTRAR/MANTENER LARGO"
-            elif pct_b_actual <= 0.0: bb_orden = "LIQUIDAR (Salida Fuerte)"
-            elif 0.4 <= pct_b_actual <= 0.6: bb_orden = "LIQUIDAR O MANTENER CASH"
-            elif pct_b_actual > 0.6: bb_orden = "TENDENCIA ALCISTA"
-            elif pct_b_actual < 0.4: bb_orden = "TENDENCIA BAJISTA (CASH)"
+def _json_seguro(obj):
+    """Conversor para json.dump: tipos numpy y fechas."""
+    if isinstance(obj, np.generic):
+        return obj.item()
+    if isinstance(obj, (pd.Timestamp, pd.Timedelta)):
+        return str(obj)
+    raise TypeError(f"no serializable: {type(obj).__name__}")
 
-        rsi_actual = float(df['RSI_14'].iloc[-1])
-        rsi_estado, rsi_orden = "Zona Neutral", "ESPERAR"
-        if rsi_actual < 30: rsi_estado, rsi_orden = "Sobreventa Extrema", "COMPRAR"
-        elif 30 <= rsi_actual <= 45: rsi_estado, rsi_orden = "Desgaste Bajista", "MANTENER CASH"
-        elif 55 < rsi_actual <= 70: rsi_estado, rsi_orden = "Tendencia Alcista", "MANTENER LARGO"
-        elif rsi_actual > 70: rsi_estado, rsi_orden = "Sobrecompra Extrema", "LIQUIDAR A CASH"
 
-        macd_actual, macd_previo = float(df['MACD_Line'].iloc[-1]), float(df['MACD_Line'].iloc[-2])
-        signal_actual, signal_previo = float(df['Signal_Line'].iloc[-1]), float(df['Signal_Line'].iloc[-2])
-        hist_actual, hist_previo = float(df['Histograma'].iloc[-1]), float(df['Histograma'].iloc[-2])
-        macd_estado, macd_orden = "Transición/Ruido", "ESPERAR"
+def recalcular_v5(hoy: pd.Timestamp, dir_datos: Path = DATA_DIR) -> dict:
+    """Recalcula la cartera V5 (2 años de evaluación, ventana 1260) y escribe holdings y cartera de hoy."""
+    miembros = portfolio_v5.cargar_miembros()
+    diag_u, diag_i = {}, {}
+    precios = portfolio_v5.descargar_universo(hoy, miembros=miembros, diag=diag_u)
+    irx = portfolio_v5.descargar_irx(hoy, diag=diag_i)
+    cobertura = portfolio_v5.resumen_cobertura(precios, miembros, portfolio_v5.inicio_descarga(hoy), hoy,
+                                               descarga=diag_u, irx=irx)
+    cobertura["irx_diag"] = {k: diag_i[k] for k in ("n_solicitados", "sin_datos", "fallidos", "tiempo_s") if k in diag_i}
+    if cobertura["cobertura"] < portfolio_v5.COBERTURA_MIN:
+        print(f"AVISO V5: cobertura de descarga {cobertura['cobertura']:.1%} < "
+              f"{portfolio_v5.COBERTURA_MIN:.0%} ({cobertura['n_descargados']} descargados de "
+              f"{cobertura['n_miembros']} miembros; fallidos: {cobertura['n_fallidos']}). "
+              "La cartera V5 puede estar incompleta.", file=sys.stderr)
+    ini = hoy - pd.DateOffset(years=ANIOS_EVALUACION_V5)
 
-        if (macd_previo < signal_previo) and (macd_actual > signal_actual) and (macd_actual < 0):
-            macd_estado, macd_orden = "Rebote", "COMPRAR"
-        elif (macd_actual > signal_actual) and (macd_actual > 0):
-            if hist_actual > hist_previo: macd_estado, macd_orden = "T. Alcista Fuerte", "MANTENER"
-            else: macd_estado, macd_orden = "D. Alcista", "TOMAR GANANCIAS"
-        elif (macd_previo > signal_previo) and (macd_actual < signal_actual) and (macd_actual > 0):
-            macd_estado, macd_orden = "Corrección", "LIQUIDAR A CASH"
-        elif (macd_actual < signal_actual) and (macd_actual < 0):
-            macd_estado, macd_orden = "T. Bajista Fuerte", "ESPERAR EN CASH"
+    cartera = portfolio_v5.construir_cartera(
+        ini, hoy, top_n=config.DEFAULT_PARAMS["E5"]["top_n"], ventana=config.WARMUP_V5,
+        precios=precios, irx=irx, miembros=miembros)
+    portfolio_v5.escribir_holdings(cartera["holdings"], dir_datos / RUTA_V5_HOLDINGS.name)
 
-        precio_sma_act = float(df['Precio_SMA20'].iloc[-1]) if 'Precio_SMA20' in df.columns else float(df['Close'].rolling(20).mean().iloc[-1])
-        obv_actual = float(df['OBV'].iloc[-1])
-        obv_sma_act = float(df['OBV_SMA20'].iloc[-1])
-        
-        tendencia_precio = cierre_actual > precio_sma_act
-        tendencia_volumen = obv_actual > obv_sma_act
-        obv_estado, obv_orden = "Transición Estocástica", "ESPERAR CONFIRMACIÓN"
+    hoy_v5 = portfolio_v5.cartera_hoy(precios=precios, irx=irx, miembros=miembros,
+                                      ventana=config.WARMUP_V5, top_n=config.DEFAULT_PARAMS["E5"]["top_n"])
+    payload = {
+        "fecha": hoy_v5["fecha"],
+        "regimen": hoy_v5["regimen"],
+        "regimen_hoy": hoy_v5["regimen_hoy"],
+        "top": [{"ticker": r.ticker, "score": float(r.score), "peso": float(r.peso)}
+                for r in hoy_v5["top"].itertuples()],
+        "evaluacion": {"inicio": str(ini.date()), "fin": str(hoy.date())},
+        "ventana": config.WARMUP_V5,
+        "top_n": config.DEFAULT_PARAMS["E5"]["top_n"],
+        "metricas": cartera["metricas"],
+        "cobertura": cobertura,
+    }
+    with open(dir_datos / RUTA_V5_HOY.name, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=2, default=_json_seguro)
+    return payload
 
-        if tendencia_precio and tendencia_volumen: obv_estado, obv_orden = "Confluencia Alcista", "COMPRAR / MANTENER LARGO"
-        elif not tendencia_precio and not tendencia_volumen: obv_estado, obv_orden = "Confluencia Bajista", "LIQUIDAR / MANTENER CASH"
-        elif tendencia_precio and not tendencia_volumen: obv_estado, obv_orden = "Divergencia Bajista", "ALERTA: TOMAR GANANCIAS"
-        elif not tendencia_precio and tendencia_volumen: obv_estado, obv_orden = "Divergencia Alcista", "PREPARAR COMPRA"
 
-        adx_val = float(df['ADX'].iloc[-1])
-        adx_prev = float(df['ADX'].iloc[-2])
-        di_plus = float(df['+DI'].iloc[-1])
-        di_minus = float(df['-DI'].iloc[-1])
-        adx_estado, adx_orden = "Lateral / Ruido", "LIQUIDAR / MANTENER CASH"
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Escáner diario de señales (E1–E5) y cartera V5.")
+    parser.add_argument("--v5", action="store_true", help="recalcula la cartera V5 antes del escaneo")
+    args = parser.parse_args(argv)
 
-        if adx_val > 25:
-            if di_plus > di_minus:
-                if (adx_val < adx_prev) and (adx_val > 40): adx_estado, adx_orden = "T. Alcista Exhausta", "GANANCIAS"
-                else: adx_estado, adx_orden = "T. Alcista", "MANTENER LARGO"
-            elif di_minus > di_plus:
-                adx_estado, adx_orden = "T. Bajista", "LIQUIDAR A CASH"
-        elif adx_val <= 25:
-            adx_estado, adx_orden = "C. Horizontal", "CASH"
+    ahora = ahora_utc()
+    codigo = 0
+    if args.v5:
+        # Primero V5: escribe v5_holdings.csv y v5_hoy.json antes del escaneo diario
+        try:
+            recalcular_v5(ahora.normalize())
+            print("V5: holdings y cartera de hoy actualizados.")
+        except Exception as exc:
+            print(f"ERROR V5: {type(exc).__name__}: {exc}", file=sys.stderr)
+            codigo = 1
 
-        sar_actual = float(df['SAR'].iloc[-1])
-        trend_actual = int(df['SAR_Trend'].iloc[-1])
-        trend_previo = int(df['SAR_Trend'].iloc[-2])
-        ema_actual = float(df['EMA_50'].iloc[-1])
-        
-        riesgo_stop_pct = abs((cierre_actual - sar_actual) / cierre_actual) * 100
-        sar_estado, sar_orden = "Auditoria en Progreso", "ESPERAR"
+    filas = escanear(config.TICKERS_BASE, ahora)
+    errores = [f for f in filas if "error" in f]
+    for err in errores:
+        print(f"ERROR {err['Activo']}: {err['error']}", file=sys.stderr)
+    if len(errores) == len(filas):
+        print("Ningún ticker válido: no se sobrescribe el JSON anterior.", file=sys.stderr)
+        return 1
 
-        if cierre_actual > ema_actual:
-            if trend_actual == 1 and trend_previo == -1: sar_estado, sar_orden = "Ruptura Parabólica", "COMPRAR"
-            elif trend_actual == 1:
-                if riesgo_stop_pct < 1.5: sar_estado, sar_orden = "Trailing Stop Cerca", "MANTENER"
-                else: sar_estado, sar_orden = "Tendencia Sólida", "MANTENER POSICIÓN"
-            elif trend_actual == -1 and trend_previo == 1: sar_estado, sar_orden = "Gatillo SAR Activado", "LIQUIDAR A CASH"
-            elif trend_actual == -1: sar_estado, sar_orden = "EMA > Cierre > SAR", "CASH"
-        else:
-            sar_estado, sar_orden = "Mercado Débil", "MANTENER EN LIQUIDEZ"
+    escribir_json(filas, RUTA_JSON)  # rutas leídas al llamar (permite redirigirlas en tests)
+    anadidas = anexar_csv(filas, RUTA_CSV, ahora)
+    print(f"Escaneo: {len(filas) - len(errores)} OK, {len(errores)} errores; "
+          f"{anadidas} filas nuevas en signals_log.csv.")
+    return codigo
 
-        return {
-            "Activo": ticker,
-            "Fecha": fecha_corte,
-            "Cierre_USD": round(cierre_actual, 2),
-            "Fase_Mercado_Macro": mm_estado,
-            "Fuerza_ADX": round(adx_val, 2),
-            "RSI_14": round(rsi_actual, 2),
-            "SAR_Distancia_%": round(riesgo_stop_pct, 2),
-            "Diagnostico_MACD": macd_estado,
-            "Mandato_OBV": obv_orden,
-            "Mandato_ADX": adx_orden,
-            "Mandato_SAR": sar_orden,
-            "Mandato_Global_Sugerido": "ALERTA: VOLATILIDAD" if es_squeeze else mm_orden
-        }
-
-    except Exception as e:
-        return {"Activo": ticker, "Error": str(e)}
-
-def ejecutar_escaneo():
-    cesta_activos = ["AAPL", "MSFT", "NVDA", "AMZN", "META", "TSLA", "BTC-USD","AMXB.MX"]
-    print("Inicializando Escáner de Mercado Institucional...")
-    resultados = [auditar_activo(ticker) for ticker in cesta_activos]
-    os.makedirs('data', exist_ok=True)
-    
-    with open('data/latest_market_scan.json', 'w') as f:
-        json.dump(resultados, f, indent=4)
-        
-    df_resultados = pd.DataFrame(resultados)
-    csv_path = 'data/signals_log.csv'
-    if os.path.exists(csv_path): df_resultados.to_csv(csv_path, mode='a', header=False, index=False)
-    else: df_resultados.to_csv(csv_path, index=False)
-    print(f"Escaneo finalizado. {len(resultados)} activos procesados.")
 
 if __name__ == "__main__":
-    ejecutar_escaneo()
+    sys.exit(main())

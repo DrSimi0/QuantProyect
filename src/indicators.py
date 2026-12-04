@@ -148,6 +148,32 @@ def calcular_parabolic_sar(df, col_high='High', col_low='Low', paso=0.02, max_af
                     ep[i] = ep[i-1]
                     af[i] = af[i-1]
                     
-    df['SAR'] = sar
-    df['SAR_Trend'] = trend
+    # Series alineadas con el índice (no arrays sueltos)
+    df['SAR'] = pd.Series(sar, index=df.index)
+    df['SAR_Trend'] = pd.Series(trend, index=df.index)
     return df
+
+# ==========================================
+# Agregado: todas las columnas del contrato
+# ==========================================
+def agregar_indicadores(df, p=None):
+    """Devuelve una copia de df con todas las columnas del contrato (docs/CONTRATO.md).
+
+    p (opcional): bb_k (2.0), k (14), d (3), sar_paso (0.02), sar_max (0.2).
+    Las ventanas con nombre fijo en el contrato (20, 14, 125, 200) no son parámetros.
+    Todo es causal: cada valor en t usa solo datos <= t.
+    """
+    p = p or {}
+    out = df.copy()
+    calcular_medias_moviles(out, 'Close', 20, 50)                  # SMA_20/50, EMA_20/50
+    out['SMA_200'] = out['Close'].rolling(window=200).mean()
+    out['EMA_200'] = out['Close'].ewm(span=200, adjust=False).mean()
+    calcular_bollinger(out, 'Close', 20, p.get('bb_k', 2.0))       # MB/UB/LB_20, Bandwidth, Pct_B
+    out['BW_MIN125'] = out['Bandwidth'].rolling(window=125).min()
+    calcular_estocastico(out, 'High', 'Low', 'Close', p.get('k', 14), p.get('d', 3))  # %K, %D
+    calcular_obv(out, 'Close', 'Volume', ventana_sma=20, ventana_ema=20, ventana_sma2=30)  # OBV, OBV_EMA20
+    calcular_macd(out, 'Close', 12, 26, 9)                         # MACD_Line, Signal_Line, Histograma
+    calcular_adx(out, 'High', 'Low', 'Close', 14)                  # +DI, -DI, ADX
+    calcular_rsi(out, 'Close', 14)                                 # RSI_14
+    calcular_parabolic_sar(out, 'High', 'Low', p.get('sar_paso', 0.02), p.get('sar_max', 0.2))  # SAR, SAR_Trend
+    return out
