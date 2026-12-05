@@ -2,7 +2,7 @@
 Modo: real (yfinance)
 Tickers evaluados: SPY, QQQ, AAPL, MSFT, NVDA, AMZN, WALMEX.MX, AMXB.MX, GFNORTEO.MX, NAFTRAC.MX, BTC-USD
 Excluidos: ninguno
-Estrategias: E1, E2, E3, E4 | K (DSR) = 36 | Costes 10 bps RT | Warm-up 750 barras | Sims 300 (borrador: subir a 1000 para el reporte final)
+Estrategias: E1, E2, E3, E4 | K (DSR) = 36 | Costes 10 bps RT | Warm-up 750 barras | Sims 300
 var_sr = 0.000594 | Ensayos registrados: 44 | ya registrados (omitidos): 0 | registros totales en trials.jsonl: 122
 Nota DSR: K=36 = configuraciones IS evaluadas: suma por estrategia de (1 + puntos de sensibilidad no centrales) [E1=9, E2=9, E3=9, E4=9]. Los tickers no son configuraciones y no cuentan en K. En VAL/OOS K es el del diseno IS (no se re-ejecuta la sensibilidad). var_sr=0.000593919 via robustness.var_sr_desde_trials (partition is); aproximado=false. El punto central de la rejilla no se registra (es la corrida por defecto).
 ADVERTENCIAS:

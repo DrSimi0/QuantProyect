@@ -36,6 +36,11 @@ Reglas que aplica (docs/CONTRATO.md v1.1):
   data/oficial/caso_<p>/ (lo lee la app). Se sobrescriben los archivos con el mismo
   nombre; no se borran los de tickers que ya no se evalúan.
 - --dry-run: datos sintéticos, sin red, sin registro y sin exportar. Salida por defecto reports/caso_<p>_dryrun.
+- --recalcular-sims (solo val|oos, raíz real, sin dry-run): repite el cálculo con otro --sims sin consumir la
+  partición. Exige UNLOCK, config_congelada.json y un data/oficial/caso_<p>/resumen.json previo con el mismo
+  config_congelada_sha256. Si algún valor puntual (retorno, vol, max DD, Sharpe por ticker/estrategia y agregado;
+  n_trades exacto) difiere del previo (tolerancia 0,5 % relativo), aborta con exit 5 sin escribir nada.
+  No registra ensayos. Sobrescribe la salida oficial con una nota de recálculo.
 """
 from __future__ import annotations
 
@@ -173,11 +178,12 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _verificar_particion(particion: str, estrategias: list[str], raiz: Path) -> dict | None:
+def _verificar_particion(particion: str, estrategias: list[str], raiz: Path, recalcular: bool = False) -> dict | None:
     """VAL/OOS: exige desbloqueo, config congelada y ningún ensayo previo de la partición.
 
     Devuelve los params congelados (None en IS). Un solo uso por partición: cualquier ensayo previo de
     esa partición en trials.jsonl rechaza la corrida, aunque la config congelada haya cambiado.
+    Con recalcular=True (--recalcular-sims) ese único candado se omite; el resto se mantiene.
     """
     if particion == "is":
         return None
@@ -194,11 +200,27 @@ def _verificar_particion(particion: str, estrategias: list[str], raiz: Path) -> 
     if faltan:
         raise RechazoError(f"config_congelada.json no define {faltan}.")
 
-    previos = _ensayos_previos(raiz, particion, FAMILIA_RUN_CASO)
-    if previos:
-        raise RechazoError(f"{particion.upper()} ya tiene {len(previos)} ensayo(s) de E1-E4 registrados (primero: "
-                           f"{previos[0].get('ts')}). Un solo uso por partición de la familia, aunque la config cambie.")
+    if not recalcular:
+        previos = _ensayos_previos(raiz, particion, FAMILIA_RUN_CASO)
+        if previos:
+            raise RechazoError(f"{particion.upper()} ya tiene {len(previos)} ensayo(s) de E1-E4 registrados (primero: "
+                               f"{previos[0].get('ts')}). Un solo uso por partición de la familia, aunque la config cambie.")
     return {e: {**config.DEFAULT_PARAMS[e], **congelada[e]} for e in estrategias}
+
+
+def _verificar_recalculo(particion: str, raiz: Path) -> dict:
+    """--recalcular-sims: exige el resumen oficial previo (data/oficial/caso_<p>/) con el mismo sha256 de
+    config_congelada.json. Devuelve ese resumen previo; es la referencia para comparar valores puntuales."""
+    previo_path = CARPETA_APP / f"caso_{particion}" / "resumen.json"
+    if not previo_path.is_file():
+        raise RechazoError(f"No hay resumen oficial previo ({previo_path}); el recálculo solo compara contra uno.")
+    previo = json.loads(previo_path.read_text(encoding="utf-8"))
+    sha_previo = previo.get("config_congelada_sha256")
+    sha_actual = _sha256(_ruta_congelada(raiz))
+    if sha_previo != sha_actual:
+        raise RechazoError(f"config_congelada_sha256 distinto: previo={sha_previo}, actual={sha_actual}. "
+                           "La configuración congelada cambió: eso no es un recálculo.")
+    return previo
 
 
 # ==========================================
@@ -608,6 +630,8 @@ def _escribir_md(path: Path, cab: dict, agregados: dict, filas: list[dict], sens
              f"ya registrados (omitidos): {cab['ensayos_ya_registrados']} | "
              f"registros totales en trials.jsonl: {cab['registros_trials_total']}")
     L.append(f"Nota DSR: {cab['nota_dsr']}")
+    if cab.get("recalculo"):
+        L.append(f"Recálculo: {cab['recalculo']['nota']}")
     L.append("ADVERTENCIAS:")
     L.append("- FX: el agregado promedia retornos en moneda local (USD y MXN) SIN conversion FX.")
     L.append("- Agregado: solo tickers ppy=252 (cripto fuera, ver por ticker). Calendario = fechas de SPY en la "
@@ -733,6 +757,64 @@ def _exportar_app(salida: Path, particion: str) -> Path:
 
 
 # ==========================================
+# Recálculo de simulaciones (--recalcular-sims)
+# ==========================================
+CLAVES_PUNTUALES = ["retorno_total", "vol_anual", "max_dd", "sharpe", "n_trades"]
+TOL_REL_PUNTUAL = 0.005     # 0,5 % relativo (precios de Yahoo pueden revisarse)
+TOL_N_TRADES = 1e-6         # n_trades: exacto
+
+
+def _difiere(clave: str, previo, nuevo) -> str | None:
+    """Descripción de la diferencia de un valor puntual, o None si está dentro de tolerancia.
+    Con valor previo 0 la tolerancia relativa no existe: se usa 0,5 % absoluto."""
+    if previo is None or nuevo is None:
+        return None if previo is None and nuevo is None else f"{clave}: previo={previo} nuevo={nuevo}"
+    if clave == "n_trades":
+        ok = abs(nuevo - previo) <= TOL_N_TRADES
+    elif previo == 0:
+        ok = abs(nuevo - previo) <= TOL_REL_PUNTUAL
+    else:
+        ok = abs(nuevo - previo) <= TOL_REL_PUNTUAL * abs(previo)
+    return None if ok else f"{clave}: previo={previo} nuevo={nuevo}"
+
+
+def _diferencias_puntuales(previo: dict, nuevo: dict) -> tuple[list[str], int]:
+    """Compara filas (ticker x estrategia) y agregado por estrategia. Devuelve (diferencias, nº comparados)."""
+    diffs, n = [], 0
+    f_prev = {(f["ticker"], f["estrategia"]): f for f in previo.get("filas", [])}
+    f_nuev = {(f["ticker"], f["estrategia"]): f for f in nuevo.get("filas", [])}
+    for k in sorted(set(f_prev) | set(f_nuev)):
+        if k not in f_prev or k not in f_nuev:
+            diffs.append(f"{k[0]} {k[1]}: fila solo en {'nuevo' if k not in f_prev else 'previo'}")
+            continue
+        for c in CLAVES_PUNTUALES:
+            n += 1
+            d = _difiere(c, f_prev[k].get(c), f_nuev[k].get(c))
+            if d:
+                diffs.append(f"{k[0]} {k[1]} {d}")
+    a_prev, a_nuev = previo.get("agregado") or {}, nuevo.get("agregado") or {}
+    for e in sorted(set(a_prev) | set(a_nuev)):
+        if e not in a_prev or e not in a_nuev:
+            diffs.append(f"AGREGADO {e}: solo en {'nuevo' if e not in a_prev else 'previo'}")
+            continue
+        for c in CLAVES_PUNTUALES:
+            n += 1
+            d = _difiere(c, a_prev[e].get(c), a_nuev[e].get(c))
+            if d:
+                diffs.append(f"AGREGADO {e} {d}")
+    return diffs, n
+
+
+def _nota_recalculo(previo: dict, sims: int, sha: str, n_cmp: int) -> dict:
+    prev_sims = previo.get("sims")
+    texto = (f"Recálculo de simulaciones ({prev_sims} → {sims}) con la misma configuración congelada "
+             f"(sha256 {sha}); no es un ensayo nuevo; valores puntuales verificados idénticos "
+             f"(n_trades exacto; resto con tolerancia 0,5 % relativo; {n_cmp} valores comparados).")
+    return {"sims_previas": prev_sims, "sims": sims, "config_congelada_sha256": sha,
+            "valores_comparados": n_cmp, "nota": texto}
+
+
+# ==========================================
 # CLI
 # ==========================================
 def _parser() -> argparse.ArgumentParser:
@@ -749,6 +831,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="datos sintéticos, sin red, sin registro ni exportación")
     p.add_argument("--raiz", default=None,
                    help="raíz del proyecto (def. QuantProyect/). VAL/OOS sin --dry-run exigen la raíz real")
+    p.add_argument("--recalcular-sims", action="store_true",
+                   help="solo val|oos: recalcula con --sims sin ensayo nuevo (no aplica el uso único). Exige "
+                        "resumen oficial previo con el mismo config_congelada_sha256 y valores puntuales iguales")
     return p
 
 
@@ -773,8 +858,12 @@ def main(argv=None) -> int:
         salida = raiz / "reports" / f"caso_{particion}"
     trials = _ruta_trials(raiz)
 
+    if args.recalcular_sims and (es_is or args.dry_run):
+        print("RECHAZADO: --recalcular-sims solo con --particion val|oos y sin --dry-run.")
+        return 2
     try:
-        congelados = _verificar_particion(particion, estrategias, raiz)
+        congelados = _verificar_particion(particion, estrategias, raiz, recalcular=args.recalcular_sims)
+        previo = _verificar_recalculo(particion, raiz) if args.recalcular_sims else None
     except RechazoError as exc:
         print(f"RECHAZADO: {exc}")
         return 2
@@ -809,6 +898,10 @@ def main(argv=None) -> int:
     if not ev_tickers and not es_is and not args.dry_run:
         # Los datos ya se descargaron: la partición queda usada con un ensayo marcador. Sin salidas.
         motivo = "ningun ticker evaluable: " + "; ".join(f"{x['ticker']}: {x['motivo']}" for x in excluidos)
+        if args.recalcular_sims:
+            # Recálculo: no consume la partición ni registra nada
+            print(f"ABORTADO: recálculo sin tickers evaluables ({motivo}). No se escriben salidas ni registros.")
+            return 3
         marcador = _pendiente("run_caso", {"abortado": True, "tickers": tickers, "estrategias": estrategias},
                               {"abortado": True, "motivo": motivo}, particion, "run_caso:abortado")
         _registrar([marcador], particion, raiz)
@@ -827,7 +920,7 @@ def main(argv=None) -> int:
     pendientes = [x["pendiente"] for e in estrategias for x in bloques[e]] + pend_sens
     ya = _hashes_registrados(trials, "is") if es_is else set()
     nuevos, ya_omitidos = _filtrar_nuevos(pendientes, ya)
-    registra_val = (not es_is) and (not args.dry_run)
+    registra_val = (not es_is) and (not args.dry_run) and not args.recalcular_sims
     ensayos = 0
     if es_is and not args.dry_run:
         ensayos = _registrar(nuevos, particion, raiz)
@@ -849,7 +942,6 @@ def main(argv=None) -> int:
     filas = [x["fila"] for x in todas]
 
     # 3) Escritura de salidas (resumen.json primero: en VAL/OOS es lo que se registra a continuación)
-    salida.mkdir(parents=True, exist_ok=True)
     generado = datetime.now().strftime("%Y-%m-%d %H:%M")
     if registra_val:
         ensayos = len(nuevos)   # se registran justo después de resumen.json
@@ -876,6 +968,19 @@ def main(argv=None) -> int:
 
     resumen = {**cab, "parametros": params, "excluidos": excluidos, "avisos": avisos,
                "filas": filas, "agregado": agregados, "sensibilidad": sens}
+    if previo is not None:
+        # Recálculo: si algún valor puntual difiere del resumen oficial previo, no se escribe nada (exit 5)
+        diffs, n_cmp = _diferencias_puntuales(previo, _limpio(resumen))
+        if diffs:
+            print(f"RECHAZADO (exit 5): {len(diffs)} valor(es) puntual(es) difieren del resumen previo. "
+                  "No se sobrescribe nada.")
+            for d in diffs:
+                print(f"  - {d}")
+            return 5
+        cab["recalculo"] = _nota_recalculo(previo, args.sims, cab["config_congelada_sha256"], n_cmp)
+        resumen["recalculo"] = cab["recalculo"]
+        print(f"Recálculo: {n_cmp} valores puntuales verificados frente a {previo.get('sims')} sims previas.")
+    salida.mkdir(parents=True, exist_ok=True)
     (salida / "resumen.json").write_text(json.dumps(_limpio(resumen), ensure_ascii=False, indent=2), encoding="utf-8")
 
     # Registro VAL/OOS: tras resumen.json y antes del resto de salidas

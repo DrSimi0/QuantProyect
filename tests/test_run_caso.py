@@ -734,3 +734,129 @@ def test_is_no_dry_run_exporta_tambien_resumen_csv(tmp_path, raiz, monkeypatch):
     assert code == 0
     destino = run_caso.CARPETA_APP / "caso_is"
     assert (destino / "resumen.csv").read_bytes() == (salida / "resumen.csv").read_bytes()
+
+
+# ==========================================
+# Recálculo de simulaciones (--recalcular-sims)
+# ==========================================
+def _oficial_val(tmp_path, raiz, monkeypatch, sims=20):
+    """Corrida VAL normal (registra 1 ensayo y exporta data/oficial/caso_val/resumen.json). Devuelve esa ruta."""
+    _datos_sinteticos(monkeypatch)
+    _desbloqueo(monkeypatch)
+    _congelar(raiz)
+    assert run_caso.main(["--sims", str(sims), "--salida", str(tmp_path / "v1"), "--particion", "val",
+                          "--tickers", "SPY", "--estrategias", "E1"]) == 0
+    assert _n_trials(raiz) == 1
+    return run_caso.CARPETA_APP / "caso_val" / "resumen.json"
+
+
+def _recalcular(tmp_path, sims=40, *extra):
+    return run_caso.main(["--recalcular-sims", "--sims", str(sims), "--salida", str(tmp_path / "rec"),
+                          "--particion", "val", "--tickers", "SPY", "--estrategias", "E1", *extra])
+
+
+def test_recalculo_pasa_sin_ensayo_nuevo_y_sobrescribe(tmp_path, raiz, monkeypatch):
+    ruta = _oficial_val(tmp_path, raiz, monkeypatch, sims=20)
+    trials = raiz / ".quantlab" / "trials.jsonl"
+    antes_trials = trials.read_bytes()
+    llamadas = []
+    monkeypatch.setattr(run_caso.ledger, "log_trial", lambda **kw: llamadas.append(kw))
+
+    assert _recalcular(tmp_path, 40) == 0
+    assert llamadas == []                              # no registra ensayos
+    assert trials.read_bytes() == antes_trials
+    res = _leer_json(ruta)
+    assert res["sims"] == 40 and res["ensayos_registrados"] == 0
+    rec = res["recalculo"]
+    assert rec["sims_previas"] == 20 and rec["sims"] == 40
+    assert "no es un ensayo nuevo" in rec["nota"]
+    assert rec["config_congelada_sha256"] == res["config_congelada_sha256"]
+    assert (tmp_path / "rec" / "resumen.json").is_file()
+    assert "Recálculo:" in (run_caso.CARPETA_APP / "caso_val" / "resumen.md").read_text(encoding="utf-8")
+
+
+def test_recalculo_falla_si_cambia_la_config_congelada(tmp_path, raiz, monkeypatch):
+    ruta = _oficial_val(tmp_path, raiz, monkeypatch)
+    antes_oficial, antes_trials = ruta.read_bytes(), (raiz / ".quantlab" / "trials.jsonl").read_bytes()
+    _congelar(raiz, cambios={"E1": {"adx_min": 30}})   # sha256 distinto
+
+    assert _recalcular(tmp_path) == 2
+    assert not (tmp_path / "rec").exists()
+    assert ruta.read_bytes() == antes_oficial
+    assert (raiz / ".quantlab" / "trials.jsonl").read_bytes() == antes_trials
+
+
+def test_recalculo_falla_sin_resumen_previo(tmp_path, raiz, monkeypatch):
+    _datos_sinteticos(monkeypatch)
+    _desbloqueo(monkeypatch)
+    _congelar(raiz)
+    assert _recalcular(tmp_path) == 2
+    assert not (tmp_path / "rec").exists()
+    assert not (raiz / ".quantlab" / "trials.jsonl").exists()
+
+
+@pytest.mark.parametrize("campo", ["sharpe", "retorno_total", "n_trades"])
+def test_recalculo_aborta_si_difiere_un_valor_puntual(tmp_path, raiz, monkeypatch, capsys, campo):
+    ruta = _oficial_val(tmp_path, raiz, monkeypatch)
+    datos = _leer_json(ruta)
+    fila = datos["filas"][0]
+    v = fila[campo]
+    # cambio de 5 % (o +1 trade): supera la tolerancia de 0,5 % y de n_trades
+    fila[campo] = v + 1 if campo == "n_trades" else v + 0.05 + 0.05 * abs(v)
+    ruta.write_text(json.dumps(datos), encoding="utf-8")
+    antes_oficial = ruta.read_bytes()
+    antes_trials = (raiz / ".quantlab" / "trials.jsonl").read_bytes()
+
+    assert _recalcular(tmp_path) == 5
+    assert campo in capsys.readouterr().out
+    assert ruta.read_bytes() == antes_oficial          # no sobrescribe nada
+    assert not (tmp_path / "rec").exists()
+    assert (raiz / ".quantlab" / "trials.jsonl").read_bytes() == antes_trials
+
+
+def test_recalculo_sin_tickers_evaluables_no_registra(tmp_path, raiz, monkeypatch):
+    _oficial_val(tmp_path, raiz, monkeypatch)
+    _todo_falla(monkeypatch)
+    assert _recalcular(tmp_path) == 3
+    assert _n_trials(raiz) == 1                        # no consume ni registra nada
+    assert not (tmp_path / "rec").exists()
+
+
+def test_recalculo_exige_desbloqueo_config_raiz_y_no_is_ni_dry_run(tmp_path, raiz, monkeypatch):
+    _oficial_val(tmp_path, raiz, monkeypatch)
+    monkeypatch.setattr(run_caso, "_hay_desbloqueo", lambda particion, r: False)
+    assert _recalcular(tmp_path) == 2
+    monkeypatch.setattr(run_caso, "_hay_desbloqueo", lambda particion, r: True)
+    (raiz / "reports" / "caso_is" / "config_congelada.json").unlink()
+    assert _recalcular(tmp_path) == 2
+    _congelar(raiz)
+    assert _recalcular(tmp_path, 40, "--raiz", str(tmp_path / "otra")) == 2
+    assert not (tmp_path / "rec").exists()
+
+    assert run_caso.main(["--recalcular-sims", "--sims", "20", "--salida", str(tmp_path / "is"),
+                          "--particion", "is", "--tickers", "SPY", "--estrategias", "E1"]) == 2
+    assert run_caso.main(["--recalcular-sims", "--dry-run", "--sims", "20", "--salida", str(tmp_path / "dr"),
+                          "--particion", "val", "--tickers", "SPY", "--estrategias", "E1"]) == 2
+    assert not (tmp_path / "is").exists() and not (tmp_path / "dr").exists()
+
+
+def test_diferencias_puntuales_tolerancia_y_filas():
+    base = {"filas": [{"ticker": "SPY", "estrategia": "E1", "retorno_total": 1.0, "vol_anual": 0.2,
+                       "max_dd": -0.3, "sharpe": 1.0, "n_trades": 10}],
+            "agregado": {"E1": {"retorno_total": 1.0, "vol_anual": 0.2, "max_dd": -0.3, "sharpe": 1.0,
+                                "n_trades": 10}}}
+    nuevo = json.loads(json.dumps(base))
+    nuevo["filas"][0]["retorno_total"] = 1.004              # 0,4 % < 0,5 %: tolerado
+    assert run_caso._diferencias_puntuales(base, nuevo) == ([], 10)
+
+    nuevo["filas"][0]["retorno_total"] = 1.006              # 0,6 %: diferencia
+    diffs, _ = run_caso._diferencias_puntuales(base, nuevo)
+    assert len(diffs) == 1 and "retorno_total" in diffs[0]
+
+    nuevo = json.loads(json.dumps(base))
+    nuevo["agregado"]["E1"]["n_trades"] = 11                # n_trades exacto
+    assert any("n_trades" in d for d in run_caso._diferencias_puntuales(base, nuevo)[0])
+
+    nuevo = json.loads(json.dumps(base))
+    nuevo["filas"] = []                                     # fila que desaparece
+    assert any("solo en previo" in d for d in run_caso._diferencias_puntuales(base, nuevo)[0])
