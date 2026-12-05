@@ -105,7 +105,7 @@ def test_app_arranca_sin_excepciones():
         at.run()
         _sin_excepciones(at)
         etiquetas = [t.label for t in at.tabs]  # AppTest incluye también las pestañas anidadas
-        for esperada in ["📈 Análisis Gráfico", "📋 Desglose Técnico", "⚙️ Evaluación y Backtesting"]:
+        for esperada in ["Análisis Gráfico", "Desglose Técnico", "Evaluación y Backtesting"]:
             assert esperada in etiquetas, etiquetas
         assert not at.error, [e.value for e in at.error]
         assert at.session_state["K"] == 1

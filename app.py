@@ -957,7 +957,7 @@ try:
 except Exception as exc:
     error_is = f"{type(exc).__name__}: {exc}"
 
-tab_graf, tab_desg, tab_eval = st.tabs(["📈 Análisis Gráfico", "📋 Desglose Técnico", "⚙️ Evaluación y Backtesting"])
+tab_graf, tab_desg, tab_eval = st.tabs(["Análisis Gráfico", "Desglose Técnico", "Evaluación y Backtesting"])
 
 # ----- Pestaña 1 -----
 with tab_graf:

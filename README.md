@@ -49,7 +49,7 @@ El escáner también puede ejecutarse como módulo: `python -m src.scanner [--v5
 ## Arquitectura
 
 ```
-trading_quant_system/
+QuantProyect/
 ├── app.py                    Interfaz Streamlit: compone resultados y modo exploración
 ├── src/
 │   ├── config.py             Tickers, particiones, costes, warm-up, umbrales y parámetros por defecto
