@@ -92,8 +92,8 @@
     },
     {
       "Activo": "WALMEX.MX",
-      "Fecha": "2026-12-21",
-      "Cierre": 48.79,
+      "Fecha": "2026-12-22",
+      "Cierre": 49.26,
       "Divisa": "MXN",
       "E1": 0,
       "E2": 0,
@@ -101,14 +101,14 @@
       "E4": 0,
       "Mandato_Global_Sugerido": "NEUTRAL",
       "Squeeze": false,
-      "RSI_14": 31.1,
-      "ADX": 31.85,
+      "RSI_14": 36.29,
+      "ADX": 32.7,
       "Fase": "tendencia"
     },
     {
       "Activo": "AMXB.MX",
-      "Fecha": "2026-12-21",
-      "Cierre": 24.7,
+      "Fecha": "2026-12-22",
+      "Cierre": 25.14,
       "Divisa": "MXN",
       "E1": 0,
       "E2": 0,
@@ -116,14 +116,14 @@
       "E4": 0,
       "Mandato_Global_Sugerido": "NEUTRAL",
       "Squeeze": false,
-      "RSI_14": 59.5,
-      "ADX": 38.57,
+      "RSI_14": 64.08,
+      "ADX": 38.61,
       "Fase": "tendencia"
     },
     {
       "Activo": "GFNORTEO.MX",
-      "Fecha": "2026-12-21",
-      "Cierre": 197.26,
+      "Fecha": "2026-12-22",
+      "Cierre": 202.83,
       "Divisa": "MXN",
       "E1": 0,
       "E2": 0,
@@ -131,8 +131,8 @@
       "E4": 1,
       "Mandato_Global_Sugerido": "NEUTRAL",
       "Squeeze": false,
-      "RSI_14": 48.84,
-      "ADX": 15.72,
+      "RSI_14": 55.08,
+      "ADX": 15.23,
       "Fase": "rango"
     },
     {
@@ -152,8 +152,8 @@
     },
     {
       "Activo": "BTC-USD",
-      "Fecha": "2026-12-20",
-      "Cierre": 46406.33,
+      "Fecha": "2026-12-21",
+      "Cierre": 44984.32,
       "Divisa": "USD",
       "E1": 0,
       "E2": 0,
@@ -161,8 +161,8 @@
       "E4": 0,
       "Mandato_Global_Sugerido": "NEUTRAL",
       "Squeeze": false,
-      "RSI_14": 36.59,
-      "ADX": 44.74,
+      "RSI_14": 33.88,
+      "ADX": 44.07,
       "Fase": "tendencia"
     }
   ],
